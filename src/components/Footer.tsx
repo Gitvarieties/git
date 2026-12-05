@@ -5,7 +5,13 @@ import {
   STORE_CONTACT,
   type StoreSettings,
 } from '../types';
-import { FacebookIcon, TikTokIcon, WhatsAppIcon } from './SocialIcons';
+import {
+  FacebookIcon,
+  InstagramIcon,
+  TikTokIcon,
+  WhatsAppIcon,
+  XIcon,
+} from './SocialIcons';
 import { type ActivePage } from './Header';
 
 interface FooterProps {
@@ -177,6 +183,28 @@ export function Footer({
                   </li>
                 );
               })}
+              <li className="pt-1 flex flex-wrap items-center gap-x-5 gap-y-2.5">
+                <a
+                  href="https://x.com/iyantanIT"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Follow @iyantanIT on X (Twitter)"
+                  className="group inline-flex items-center gap-2 text-[#EAE2F3] hover:text-white transition-colors whitespace-nowrap"
+                >
+                  <XIcon className="w-4 h-4 text-[#EAE2F3] group-hover:text-[#FCD34D] transition-colors shrink-0" />
+                  <span>@iyantanIT</span>
+                </a>
+                <a
+                  href="https://instagram.com/itunuiyantan"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Follow @itunuiyantan on Instagram"
+                  className="group inline-flex items-center gap-2 text-[#EAE2F3] hover:text-white transition-colors whitespace-nowrap"
+                >
+                  <InstagramIcon className="w-4 h-4 text-[#EAE2F3] group-hover:text-[#E4405F] transition-colors shrink-0" />
+                  <span>@itunuiyantan</span>
+                </a>
+              </li>
             </ul>
           </div>
         </div>
