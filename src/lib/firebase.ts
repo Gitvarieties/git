@@ -1,0 +1,967 @@
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  getFirestore,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Timestamp,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { INITIAL_PRODUCTS } from '../data/initialProducts';
+import {
+  ADMIN_EMAIL,
+  buildWhatsAppUrlFromDisplay,
+  DEFAULT_CATEGORY_SHOWCASE,
+  DEFAULT_STORE_SETTINGS,
+  type CategoryShowcaseItem,
+  type DeliveryLocation,
+  type DeliveryZoneOption,
+  type Order,
+  type OrderItem,
+  type OrderStatus,
+  type Product,
+  type ProductCategory,
+  type SavedItem,
+  type StoreSettings,
+  type UserProfile,
+} from '../types';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+export async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes('the client is offline')
+    ) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+export function isVerifiedAdmin(user: User | null): boolean {
+  return (
+    Boolean(user) &&
+    user?.email?.toLowerCase() === ADMIN_EMAIL &&
+    user?.emailVerified === true
+  );
+}
+
+export async function signInAdminWithGoogle(): Promise<User> {
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+export async function signOutAdmin(): Promise<void> {
+  await signOut(auth);
+}
+
+export function generateSafeId(prefix: string): string {
+  const randomPart = Math.random().toString(36).slice(2, 8);
+  const timePart = Date.now().toString(36);
+  return `${prefix}-${timePart}-${randomPart}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function normalizeCategory(raw: unknown): ProductCategory {
+  const value = String(raw ?? '').trim().slice(0, 80);
+  return value || 'And Much More';
+}
+
+export interface ProductInput {
+  name: string;
+  category: ProductCategory;
+  subCategory?: string | null;
+  sizes?: string | null;
+  priceNgn: number;
+  oldPriceNgn?: number | null;
+  description: string;
+  imageUrl: string;
+  inStock: boolean;
+  featured: boolean;
+}
+
+function sanitizeProductInput(input: ProductInput): {
+  name: string;
+  category: ProductCategory;
+  subCategory: string | null;
+  sizes: string | null;
+  priceNgn: number;
+  oldPriceNgn: number | null;
+  description: string;
+  imageUrl: string;
+  inStock: boolean;
+  featured: boolean;
+} {
+  const name = input.name.trim().slice(0, 100);
+  if (name.length < 2) {
+    throw new Error('Product name must be at least 2 characters.');
+  }
+  const category = normalizeCategory(input.category);
+  const subCategoryRaw = String(input.subCategory ?? '').trim().slice(0, 80);
+  const subCategory = subCategoryRaw.length > 0 ? subCategoryRaw : null;
+  const sizesRaw = String(input.sizes ?? '').trim().slice(0, 100);
+  const sizes = sizesRaw.length > 0 ? sizesRaw : null;
+  const priceNgn = Math.round(Number(input.priceNgn));
+  if (!Number.isFinite(priceNgn) || priceNgn <= 0 || priceNgn > 50000000) {
+    throw new Error('Price must be between ₦1 and ₦50,000,000.');
+  }
+
+  let oldPriceNgn: number | null = null;
+  if (
+    input.oldPriceNgn !== undefined &&
+    input.oldPriceNgn !== null &&
+    String(input.oldPriceNgn).trim() !== ''
+  ) {
+    const parsedOld = Math.round(Number(input.oldPriceNgn));
+    if (Number.isFinite(parsedOld) && parsedOld > 0 && parsedOld <= 50000000) {
+      oldPriceNgn = parsedOld;
+    }
+  }
+
+  const description = input.description.trim().slice(0, 500);
+  const imageUrl = input.imageUrl.trim().slice(0, 750000);
+  if (imageUrl.length < 1) {
+    throw new Error('Please upload a product picture or enter an image URL.');
+  }
+
+  return {
+    name,
+    category,
+    subCategory,
+    sizes,
+    priceNgn,
+    oldPriceNgn,
+    description,
+    imageUrl,
+    inStock: Boolean(input.inStock),
+    featured: Boolean(input.featured),
+  };
+}
+
+export async function fetchCatalogProducts(): Promise<Product[]> {
+  const path = 'products';
+  try {
+    const q = query(
+      collection(db, path),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((docSnap) => {
+      const data = docSnap.data();
+      const rawOld =
+        typeof data.oldPriceNgn === 'number' && data.oldPriceNgn > 0
+          ? data.oldPriceNgn
+          : undefined;
+      const rawSub =
+        typeof data.subCategory === 'string' && data.subCategory.trim()
+          ? data.subCategory.trim()
+          : undefined;
+      const rawSizes =
+        typeof data.sizes === 'string' && data.sizes.trim()
+          ? data.sizes.trim()
+          : undefined;
+      return {
+        id: docSnap.id,
+        name: String(data.name ?? ''),
+        category: normalizeCategory(data.category),
+        subCategory: rawSub,
+        sizes: rawSizes,
+        priceNgn: Number(data.priceNgn ?? 0),
+        oldPriceNgn: rawOld,
+        description: String(data.description ?? ''),
+        imageUrl: String(data.imageUrl ?? ''),
+        inStock: Boolean(data.inStock ?? true),
+        featured: Boolean(data.featured ?? false),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createProductInStore(input: ProductInput): Promise<Product> {
+  const sanitized = sanitizeProductInput(input);
+  const id = generateSafeId('prod');
+  const path = `products/${id}`;
+  try {
+    await setDoc(doc(db, 'products', id), {
+      ...sanitized,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id,
+      name: sanitized.name,
+      category: sanitized.category,
+      subCategory: sanitized.subCategory ?? undefined,
+      sizes: sanitized.sizes ?? undefined,
+      priceNgn: sanitized.priceNgn,
+      oldPriceNgn: sanitized.oldPriceNgn ?? undefined,
+      description: sanitized.description,
+      imageUrl: sanitized.imageUrl,
+      inStock: sanitized.inStock,
+      featured: sanitized.featured,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateProductInStore(
+  productId: string,
+  input: ProductInput
+): Promise<Product> {
+  const sanitized = sanitizeProductInput(input);
+  const safeId = productId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `products/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'products', safeId), {
+      ...sanitized,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      id: safeId,
+      name: sanitized.name,
+      category: sanitized.category,
+      subCategory: sanitized.subCategory ?? undefined,
+      sizes: sanitized.sizes ?? undefined,
+      priceNgn: sanitized.priceNgn,
+      oldPriceNgn: sanitized.oldPriceNgn ?? undefined,
+      description: sanitized.description,
+      imageUrl: sanitized.imageUrl,
+      inStock: sanitized.inStock,
+      featured: sanitized.featured,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteProductFromStore(productId: string): Promise<void> {
+  const safeId = productId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `products/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'products', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function seedStarterCatalog(
+  sourceItems: Product[] = INITIAL_PRODUCTS
+): Promise<Product[]> {
+  const path = 'products';
+  try {
+    const batch = writeBatch(db);
+    const created: Product[] = [];
+    for (const item of sourceItems.slice(0, 30)) {
+      const id = item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+      const docRef = doc(db, 'products', id);
+      const payload = {
+        name: item.name.slice(0, 100),
+        category: normalizeCategory(item.category),
+        subCategory: item.subCategory ? item.subCategory.trim().slice(0, 80) : null,
+        sizes: item.sizes ? item.sizes.trim().slice(0, 100) : null,
+        priceNgn: Math.max(1, Math.round(item.priceNgn)),
+        oldPriceNgn:
+          item.oldPriceNgn && item.oldPriceNgn > 0
+            ? Math.round(item.oldPriceNgn)
+            : null,
+        description: item.description.slice(0, 500),
+        imageUrl: item.imageUrl.slice(0, 750000),
+        inStock: item.inStock,
+        featured: item.featured,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      batch.set(docRef, payload);
+      created.push({
+        id,
+        name: payload.name,
+        category: payload.category,
+        subCategory: payload.subCategory ?? undefined,
+        sizes: payload.sizes ?? undefined,
+        priceNgn: payload.priceNgn,
+        oldPriceNgn: payload.oldPriceNgn ?? undefined,
+        description: payload.description,
+        imageUrl: payload.imageUrl,
+        inStock: payload.inStock,
+        featured: payload.featured,
+      });
+    }
+    await batch.commit();
+    return created;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/* ======================== CATEGORIES FIRESTORE ======================== */
+
+export async function fetchStoreCategories(): Promise<CategoryShowcaseItem[]> {
+  const path = 'categories';
+  try {
+    const q = query(
+      collection(db, path),
+      orderBy('sortOrder', 'asc'),
+      limit(50)
+    );
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((docSnap) => {
+      const data = docSnap.data();
+      return {
+        id: docSnap.id,
+        category: String(data.category ?? ''),
+        shortLabel: String(data.shortLabel ?? data.category ?? ''),
+        subtitle: String(data.subtitle ?? ''),
+        imageUrl: String(data.imageUrl ?? DEFAULT_CATEGORY_SHOWCASE[0].imageUrl),
+        sortOrder: Number(data.sortOrder ?? 0),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function seedDefaultCategoriesToStore(
+  items: CategoryShowcaseItem[] = DEFAULT_CATEGORY_SHOWCASE
+): Promise<CategoryShowcaseItem[]> {
+  const path = 'categories';
+  try {
+    const batch = writeBatch(db);
+    const saved: CategoryShowcaseItem[] = [];
+    items.forEach((cat, idx) => {
+      const id =
+        (cat.id || generateSafeId('cat'))
+          .replace(/[^a-zA-Z0-9_-]/g, '')
+          .slice(0, 128) || `cat-${idx}`;
+      const category = cat.category.trim().slice(0, 80);
+      const shortLabel = (cat.shortLabel || category).trim().slice(0, 60);
+      const subtitle = cat.subtitle.trim().slice(0, 200);
+      const imageUrl = (cat.imageUrl || DEFAULT_CATEGORY_SHOWCASE[0].imageUrl)
+        .trim()
+        .slice(0, 750000);
+      const sortOrder = typeof cat.sortOrder === 'number' ? cat.sortOrder : idx;
+      batch.set(doc(db, 'categories', id), {
+        category,
+        shortLabel,
+        subtitle,
+        imageUrl,
+        sortOrder,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      saved.push({ id, category, shortLabel, subtitle, imageUrl, sortOrder });
+    });
+    await batch.commit();
+    return saved;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function upsertCategoryInStore(
+  cat: CategoryShowcaseItem,
+  isNew: boolean
+): Promise<CategoryShowcaseItem> {
+  const id = isNew
+    ? generateSafeId('cat')
+    : (cat.id || generateSafeId('cat')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `categories/${id}`;
+  const category = cat.category.trim().slice(0, 80);
+  if (!category) throw new Error('Category name is required.');
+  const shortLabel = (cat.shortLabel || category).trim().slice(0, 60);
+  const subtitle = cat.subtitle.trim().slice(0, 200);
+  const imageUrl = (cat.imageUrl || DEFAULT_CATEGORY_SHOWCASE[0].imageUrl)
+    .trim()
+    .slice(0, 750000);
+  const sortOrder = typeof cat.sortOrder === 'number' ? cat.sortOrder : 0;
+
+  try {
+    if (isNew) {
+      await setDoc(doc(db, 'categories', id), {
+        category,
+        shortLabel,
+        subtitle,
+        imageUrl,
+        sortOrder,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'categories', id), {
+        category,
+        shortLabel,
+        subtitle,
+        imageUrl,
+        sortOrder,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { id, category, shortLabel, subtitle, imageUrl, sortOrder };
+  } catch (error) {
+    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCategoryFromStore(categoryId: string): Promise<void> {
+  const safeId = categoryId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `categories/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'categories', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function renameCategoryInProductsInStore(
+  oldCategory: string,
+  newCategory: string
+): Promise<void> {
+  const path = 'products';
+  try {
+    const q = query(
+      collection(db, path),
+      where('category', '==', oldCategory),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach((docSnap) => {
+      batch.update(docSnap.ref, {
+        category: newCategory.trim().slice(0, 80),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/* ======================== STORE SETTINGS FIRESTORE ======================== */
+
+export async function fetchStoreSettings(): Promise<StoreSettings | null> {
+  const path = 'storeConfig/settings';
+  try {
+    const snap = await getDoc(doc(db, 'storeConfig', 'settings'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      brandName: String(data.brandName ?? DEFAULT_STORE_SETTINGS.brandName),
+      tagline: String(data.tagline ?? DEFAULT_STORE_SETTINGS.tagline),
+      address: String(data.address ?? DEFAULT_STORE_SETTINGS.address),
+      phones:
+        Array.isArray(data.phones) && data.phones.length > 0
+          ? data.phones.map((p) => String(p))
+          : DEFAULT_STORE_SETTINGS.phones,
+      whatsappNumberDisplay: String(
+        data.whatsappNumberDisplay ?? DEFAULT_STORE_SETTINGS.whatsappNumberDisplay
+      ),
+      whatsappUrl: String(
+        data.whatsappUrl ?? DEFAULT_STORE_SETTINGS.whatsappUrl
+      ),
+      paymentMethod: String(
+        data.paymentMethod ?? DEFAULT_STORE_SETTINGS.paymentMethod
+      ),
+      accountNumber: String(
+        data.accountNumber ?? DEFAULT_STORE_SETTINGS.accountNumber
+      ),
+      accountName: String(
+        data.accountName ?? DEFAULT_STORE_SETTINGS.accountName
+      ),
+      bankName: String(data.bankName ?? DEFAULT_STORE_SETTINGS.bankName),
+      paymentInstruction: String(
+        data.paymentInstruction ?? DEFAULT_STORE_SETTINGS.paymentInstruction
+      ),
+      facebookName: String(
+        data.facebookName ?? DEFAULT_STORE_SETTINGS.facebookName
+      ),
+      facebookUrl: String(
+        data.facebookUrl ?? DEFAULT_STORE_SETTINGS.facebookUrl
+      ),
+      tiktokHandles:
+        Array.isArray(data.tiktokHandles) && data.tiktokHandles.length > 0
+          ? data.tiktokHandles.map((t) => String(t))
+          : DEFAULT_STORE_SETTINGS.tiktokHandles,
+      deliveryLocations:
+        Array.isArray(data.deliveryLocations) && data.deliveryLocations.length > 0
+          ? (data.deliveryLocations as DeliveryZoneOption[]).map((d) => ({
+              location: String(d.location ?? ''),
+              feeNgn: Math.max(0, Number(d.feeNgn ?? 0)),
+              defaultState: String(d.defaultState ?? 'Lagos'),
+            }))
+          : DEFAULT_STORE_SETTINGS.deliveryLocations,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveStoreSettingsToStore(
+  input: StoreSettings
+): Promise<StoreSettings> {
+  const path = 'storeConfig/settings';
+  const cleanPhones = input.phones
+    .map((p) => p.trim().slice(0, 30))
+    .filter(Boolean)
+    .slice(0, 5);
+  if (cleanPhones.length === 0) {
+    throw new Error('Please enter at least one store phone number.');
+  }
+
+  const cleanTiktok = input.tiktokHandles
+    .map((t) => t.trim().slice(0, 50))
+    .filter(Boolean)
+    .slice(0, 5);
+  if (cleanTiktok.length === 0) {
+    cleanTiktok.push('@hightee841');
+  }
+
+  const cleanZones: DeliveryZoneOption[] = input.deliveryLocations
+    .map((z) => ({
+      location: z.location.trim().slice(0, 120),
+      feeNgn: Math.max(0, Math.min(500000, Math.round(Number(z.feeNgn) || 0))),
+      defaultState: (z.defaultState || 'Lagos').trim().slice(0, 60),
+    }))
+    .filter((z) => z.location.length >= 2)
+    .slice(0, 40);
+  if (cleanZones.length === 0) {
+    throw new Error('Please keep at least one delivery location.');
+  }
+
+  const whatsappNumberDisplay = input.whatsappNumberDisplay.trim().slice(0, 30) || cleanPhones[0];
+  const normalized: StoreSettings = {
+    brandName: input.brandName.trim().slice(0, 120) || DEFAULT_STORE_SETTINGS.brandName,
+    tagline: input.tagline.trim().slice(0, 120) || DEFAULT_STORE_SETTINGS.tagline,
+    address: input.address.trim().slice(0, 250) || DEFAULT_STORE_SETTINGS.address,
+    phones: cleanPhones,
+    whatsappNumberDisplay,
+    whatsappUrl: buildWhatsAppUrlFromDisplay(whatsappNumberDisplay),
+    paymentMethod: input.paymentMethod.trim().slice(0, 60) || 'BANK TRANSFER',
+    accountNumber: input.accountNumber.trim().slice(0, 30) || DEFAULT_STORE_SETTINGS.accountNumber,
+    accountName: input.accountName.trim().slice(0, 120) || DEFAULT_STORE_SETTINGS.accountName,
+    bankName: input.bankName.trim().slice(0, 80) || DEFAULT_STORE_SETTINGS.bankName,
+    paymentInstruction:
+      input.paymentInstruction.trim().slice(0, 300) ||
+      DEFAULT_STORE_SETTINGS.paymentInstruction,
+    facebookName: input.facebookName.trim().slice(0, 120) || DEFAULT_STORE_SETTINGS.facebookName,
+    facebookUrl: input.facebookUrl.trim().slice(0, 300) || DEFAULT_STORE_SETTINGS.facebookUrl,
+    tiktokHandles: cleanTiktok,
+    deliveryLocations: cleanZones,
+  };
+
+  try {
+    await setDoc(doc(db, 'storeConfig', 'settings'), {
+      ...normalized,
+      updatedAt: serverTimestamp(),
+    });
+    return normalized;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/* ======================== ORDERS FIRESTORE ======================== */
+
+export interface CreateOrderInput {
+  customerName: string;
+  customerPhone: string;
+  state: string;
+  deliveryAddress: string;
+  deliveryLocation: DeliveryLocation;
+  deliveryNote: string;
+  items: OrderItem[];
+  subtotalNgn: number;
+  deliveryFeeNgn: number;
+  receiptDataUrl: string;
+  receiptFileName: string;
+  hasConfirmedTransfer: boolean;
+}
+
+export async function submitCustomerOrder(
+  input: CreateOrderInput
+): Promise<Order> {
+  const customerName = input.customerName.trim().slice(0, 100);
+  if (customerName.length < 2) {
+    throw new Error('Please enter your full name.');
+  }
+  const customerPhone = input.customerPhone.trim().slice(0, 24);
+  if (!/^[0-9+\-\s()]{7,24}$/.test(customerPhone)) {
+    throw new Error('Please enter a valid Nigerian phone number.');
+  }
+  const state = input.state.trim().slice(0, 60);
+  if (state.length < 2) {
+    throw new Error('Please enter your delivery state.');
+  }
+  const deliveryAddress = input.deliveryAddress.trim().slice(0, 250);
+  if (deliveryAddress.length < 5) {
+    throw new Error('Please enter your delivery address.');
+  }
+  const deliveryNote = input.deliveryNote.trim().slice(0, 300);
+
+  const receiptDataUrl = input.receiptDataUrl.trim();
+  const receiptFileName = input.receiptFileName.trim().slice(0, 200);
+  if (receiptDataUrl.length < 10 || !receiptFileName) {
+    throw new Error('Please upload your payment receipt (image or PDF).');
+  }
+  if (receiptDataUrl.length > 750000) {
+    throw new Error(
+      'Receipt file is too large. Please upload a clearer screenshot or smaller PDF.'
+    );
+  }
+  if (!input.hasConfirmedTransfer) {
+    throw new Error('Please tick "I have sent the money" to place your order.');
+  }
+
+  const items: OrderItem[] = input.items.slice(0, 30).map((item) => ({
+    productId: item.productId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'item',
+    name: item.name.trim().slice(0, 100),
+    priceNgn: Math.max(1, Math.round(item.priceNgn)),
+    quantity: Math.min(99, Math.max(1, Math.round(item.quantity))),
+    imageUrl: item.imageUrl.trim().slice(0, 750000),
+  }));
+
+  if (items.length === 0) {
+    throw new Error('Your cart is empty.');
+  }
+
+  const subtotalNgn = items.reduce(
+    (sum, item) => sum + item.priceNgn * item.quantity,
+    0
+  );
+  const deliveryFeeNgn = Math.max(0, Math.round(input.deliveryFeeNgn));
+  const totalNgn = subtotalNgn + deliveryFeeNgn;
+
+  const customerId = auth.currentUser?.uid ?? '';
+  const orderId = generateSafeId('ord');
+  const shortCode = Math.floor(1000 + Math.random() * 9000);
+  const orderNumber = `GV-${shortCode}`;
+  const path = `orders/${orderId}`;
+
+  try {
+    await setDoc(doc(db, 'orders', orderId), {
+      orderNumber,
+      customerId,
+      customerName,
+      customerPhone,
+      state,
+      deliveryAddress,
+      deliveryLocation: input.deliveryLocation.trim().slice(0, 120),
+      deliveryNote,
+      items,
+      subtotalNgn,
+      deliveryFeeNgn,
+      totalNgn,
+      receiptDataUrl,
+      receiptFileName,
+      hasConfirmedTransfer: true,
+      status: 'Pending Verification',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      id: orderId,
+      orderNumber,
+      customerId,
+      customerName,
+      customerPhone,
+      state,
+      deliveryAddress,
+      deliveryLocation: input.deliveryLocation,
+      deliveryNote,
+      items,
+      subtotalNgn,
+      deliveryFeeNgn,
+      totalNgn,
+      receiptDataUrl,
+      receiptFileName,
+      hasConfirmedTransfer: true,
+      status: 'Pending Verification',
+      createdAt: new Date(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
+  const ts = data.createdAt as Timestamp | undefined;
+  return {
+    id,
+    orderNumber: String(data.orderNumber ?? id),
+    customerId: String(data.customerId ?? ''),
+    customerName: String(data.customerName ?? ''),
+    customerPhone: String(data.customerPhone ?? ''),
+    state: String(data.state ?? 'Lagos'),
+    deliveryAddress: String(data.deliveryAddress ?? ''),
+    deliveryLocation: String(
+      data.deliveryLocation ??
+        data.lagosZone ??
+        'Lagos - Mainland (Ikeja / Surulere / Yaba)'
+    ),
+    deliveryNote: String(data.deliveryNote ?? ''),
+    items: Array.isArray(data.items) ? (data.items as OrderItem[]) : [],
+    subtotalNgn: Number(data.subtotalNgn ?? 0),
+    deliveryFeeNgn: Number(data.deliveryFeeNgn ?? 0),
+    totalNgn: Number(data.totalNgn ?? 0),
+    receiptDataUrl: String(data.receiptDataUrl ?? ''),
+    receiptFileName: String(data.receiptFileName ?? ''),
+    hasConfirmedTransfer: Boolean(data.hasConfirmedTransfer ?? true),
+    status: (data.status as OrderStatus) ?? 'Pending Verification',
+    createdAt: ts && typeof ts.toDate === 'function' ? ts.toDate() : undefined,
+  };
+}
+
+export async function fetchAllOrders(): Promise<Order[]> {
+  const path = 'orders';
+  try {
+    const q = query(
+      collection(db, path),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((docSnap) =>
+      mapOrderDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchUserOrders(uid: string): Promise<Order[]> {
+  const path = 'orders';
+  try {
+    const q = query(
+      collection(db, path),
+      where('customerId', '==', uid),
+      limit(50)
+    );
+    const snapshot = await getDocs(q);
+    const results = snapshot.docs.map((docSnap) =>
+      mapOrderDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+    );
+    return results.sort(
+      (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function updateOrderStatusInStore(
+  orderId: string,
+  status: OrderStatus
+): Promise<void> {
+  const safeId = orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `orders/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'orders', safeId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchUserProfile(user: User): Promise<UserProfile> {
+  const path = `users/${user.uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', user.uid));
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        uid: user.uid,
+        name: String(data.name ?? user.displayName ?? 'Valued Customer'),
+        phone: String(data.phone ?? ''),
+        email: String(data.email ?? user.email ?? ''),
+      };
+    }
+    return {
+      uid: user.uid,
+      name: user.displayName || 'Valued Customer',
+      phone: '',
+      email: user.email || '',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveUserProfile(profile: UserProfile): Promise<UserProfile> {
+  const path = `users/${profile.uid}`;
+  const cleanName = profile.name.trim().slice(0, 100) || 'Valued Customer';
+  const cleanPhone = profile.phone.trim().slice(0, 24);
+  const cleanEmail = profile.email.trim().slice(0, 150);
+  try {
+    const ref = doc(db, 'users', profile.uid);
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        name: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        uid: profile.uid,
+        name: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return {
+      uid: profile.uid,
+      name: cleanName,
+      phone: cleanPhone,
+      email: cleanEmail,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchSavedItems(uid: string): Promise<SavedItem[]> {
+  const path = `users/${uid}/savedItems`;
+  try {
+    const q = query(collection(db, path), limit(50));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((docSnap) => {
+      const data = docSnap.data();
+      return {
+        productId: String(data.productId ?? docSnap.id),
+        name: String(data.name ?? ''),
+        category: normalizeCategory(data.category),
+        priceNgn: Number(data.priceNgn ?? 0),
+        imageUrl: String(data.imageUrl ?? ''),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveProductToWishlist(
+  uid: string,
+  product: Product
+): Promise<SavedItem> {
+  const safeId = product.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `users/${uid}/savedItems/${safeId}`;
+  const payload = {
+    productId: safeId,
+    name: product.name.trim().slice(0, 100),
+    category: normalizeCategory(product.category),
+    priceNgn: Math.max(1, Math.round(product.priceNgn)),
+    imageUrl: product.imageUrl.trim().slice(0, 750000),
+    savedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid, 'savedItems', safeId), payload);
+    return {
+      productId: payload.productId,
+      name: payload.name,
+      category: payload.category,
+      priceNgn: payload.priceNgn,
+      imageUrl: payload.imageUrl,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeProductFromWishlist(
+  uid: string,
+  productId: string
+): Promise<void> {
+  const safeId = productId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `users/${uid}/savedItems/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'savedItems', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

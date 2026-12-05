@@ -1,0 +1,182 @@
+import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import { STORE_CONTACT } from '../types';
+
+interface WelcomeModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onShopCollection?: () => void;
+}
+
+const WELCOME_VOICE_TEXT =
+  'Welcome to Git Varieties, Your One-Stop Shop for Essentials';
+
+function pickFriendlyEnglishFemaleVoice(): SpeechSynthesisVoice | null {
+  try {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return null;
+    }
+    const voices = window.speechSynthesis.getVoices();
+    if (!voices || !voices.length) return null;
+
+    const englishVoices = voices.filter((v) =>
+      v.lang.toLowerCase().startsWith('en')
+    );
+    const pool = englishVoices.length > 0 ? englishVoices : voices;
+
+    const femaleMatch = pool.find((v) =>
+      /female|samantha|victoria|karen|moira|tessa|fiona|zira|susan|hazel|aria|jenny|libby|sonia|google uk english female|google us english/i.test(
+        v.name
+      )
+    );
+    return femaleMatch ?? pool[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function speakWelcomeVoice(): void {
+  try {
+    if (
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(WELCOME_VOICE_TEXT);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.96;
+    utterance.pitch = 1.08;
+    const voice = pickFriendlyEnglishFemaleVoice();
+    if (voice) {
+      utterance.voice = voice;
+    }
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    // Voice errors must never block closing the popup
+  }
+}
+
+export function WelcomeModal({
+  isOpen,
+  onClose,
+  onShopCollection,
+}: WelcomeModalProps) {
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return;
+      }
+      const handleVoicesChanged = () => {
+        try {
+          window.speechSynthesis.getVoices();
+        } catch {
+          // Ignore voice list errors
+        }
+      };
+      window.speechSynthesis.addEventListener?.(
+        'voiceschanged',
+        handleVoicesChanged
+      );
+      return () => {
+        window.speechSynthesis.removeEventListener?.(
+          'voiceschanged',
+          handleVoicesChanged
+        );
+      };
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  const handleCloseWithVoice = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    // Close immediately first, then trigger speech independently so voice failures can never block closing
+    onClose();
+    speakWelcomeVoice();
+  };
+
+  const handleShopCollection = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    onClose();
+    onShopCollection?.();
+  };
+
+  if (!isOpen) return null;
+
+  const flyerSrc = STORE_CONTACT.welcomePopupImagePath;
+  const showFallbackBanner = !flyerSrc || imageFailed;
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Git Varieties and Essentials Store Welcome Popup"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-[min(90vw,460px,84dvh)] aspect-square rounded-[20px] overflow-hidden shadow-2xl bg-[#4C1D95]"
+      >
+        {/* Top-right Close X: 36px white circle with black X, always visible */}
+        <button
+          type="button"
+          onClick={handleCloseWithVoice}
+          className="absolute top-3 right-3 z-[9999] w-9 h-9 inline-flex items-center justify-center rounded-full bg-white text-black shadow-lg border border-black/15 hover:bg-[#F4EFF8] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9972C]"
+          aria-label="Close welcome popup"
+          title="Close"
+        >
+          <X className="w-5 h-5 stroke-[2.5]" />
+        </button>
+
+        {/* Flyer Image or Purple Gradient Fallback */}
+        {!showFallbackBanner ? (
+          <img
+            src={flyerSrc}
+            alt="Git Varieties and Essentials Store Flyer"
+            referrerPolicy="no-referrer"
+            onError={() => setImageFailed(true)}
+            className="w-full h-full object-cover block"
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-[#4C1D95] via-[#5B21B6] to-[#2E1065] text-white flex flex-col items-center justify-center p-8 text-center">
+            <p className="text-xs uppercase tracking-[0.2em] text-[#FCD34D] font-bold mb-3">
+              Shop Smart, Live Better
+            </p>
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
+              GIT VARIETIES AND ESSENTIALS STORE
+            </h2>
+            <p className="mt-3 text-sm text-white/90 max-w-xs">
+              Household Essentials, Fashion, Food Items, Grocery, Toiletries &amp; More at affordable prices.
+            </p>
+          </div>
+        )}
+
+        {/* Purple "Shop Collection" button at bottom of popup */}
+        <button
+          type="button"
+          onClick={handleShopCollection}
+          className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-[9998] h-10 px-6 bg-[#5B21B6] hover:bg-[#4C1D95] text-white text-xs sm:text-sm font-semibold rounded-full shadow-lg border border-white/25 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#C9972C]"
+        >
+          Shop Collection
+        </button>
+      </div>
+    </div>
+  );
+}

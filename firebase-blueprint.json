@@ -1,0 +1,465 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "A product sold at Git Varieties and Essentials Store.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Product display name"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Dynamic store category name"
+        },
+        "subCategory": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Optional fashion sub-category (e.g. Native Wears, Bags, Shoes & Clothes)"
+        },
+        "sizes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Optional available sizes (e.g. S, M, L, XL, XXL)"
+        },
+        "priceNgn": {
+          "type": "number",
+          "description": "Current unit price in Nigerian Naira (NGN)"
+        },
+        "oldPriceNgn": {
+          "type": "number",
+          "description": "Optional previous unit price in Nigerian Naira (NGN)"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Product details"
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 750000,
+          "description": "Image path, HTTPS URL, or compressed uploaded image data URL"
+        },
+        "inStock": {
+          "type": "boolean",
+          "description": "Whether the product is currently available"
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether to highlight in featured collection"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "name",
+        "category",
+        "priceNgn",
+        "description",
+        "imageUrl",
+        "inStock",
+        "featured",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Store category managed by admin and shown to all shoppers.",
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Category display name"
+        },
+        "shortLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Short label"
+        },
+        "subtitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Category subtitle"
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 750000,
+          "description": "Category thumbnail image URL or uploaded image data URL"
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display sort index"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "category",
+        "shortLabel",
+        "subtitle",
+        "imageUrl",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Publicly readable store settings (shop name, address, phone, WhatsApp, Moniepoint details, socials, nationwide delivery fees) editable strictly by admin.",
+      "type": "object",
+      "properties": {
+        "brandName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "tagline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "address": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 250
+        },
+        "phones": {
+          "type": "array",
+          "description": "Up to 5 store phone numbers"
+        },
+        "whatsappNumberDisplay": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 30
+        },
+        "whatsappUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 200
+        },
+        "paymentMethod": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 30
+        },
+        "accountName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "bankName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "paymentInstruction": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 300
+        },
+        "facebookName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "facebookUrl": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 300
+        },
+        "tiktokHandles": {
+          "type": "array",
+          "description": "Up to 5 TikTok handles"
+        },
+        "deliveryLocations": {
+          "type": "array",
+          "description": "Up to 40 nationwide state/zone delivery fee options"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "brandName",
+        "tagline",
+        "address",
+        "phones",
+        "whatsappNumberDisplay",
+        "whatsappUrl",
+        "paymentMethod",
+        "accountNumber",
+        "accountName",
+        "bankName",
+        "paymentInstruction",
+        "facebookName",
+        "facebookUrl",
+        "tiktokHandles",
+        "deliveryLocations",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "A customer checkout order with nationwide delivery and bank transfer receipt.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9-]+$",
+          "description": "Human-readable order code"
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Authenticated user UID or empty string for guest/local checkout"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Customer full name"
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s()]+$",
+          "description": "Customer phone number"
+        },
+        "state": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Delivery state in Nigeria"
+        },
+        "deliveryAddress": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 250,
+          "description": "Street delivery address"
+        },
+        "deliveryLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Nationwide delivery zone or state option"
+        },
+        "deliveryNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Optional delivery instructions"
+        },
+        "items": {
+          "type": "array",
+          "description": "Ordered products (1 to 30 items)"
+        },
+        "subtotalNgn": {
+          "type": "number",
+          "description": "Subtotal in Nigerian Naira"
+        },
+        "deliveryFeeNgn": {
+          "type": "number",
+          "description": "Nationwide delivery fee in Nigerian Naira"
+        },
+        "totalNgn": {
+          "type": "number",
+          "description": "Total order amount in Nigerian Naira"
+        },
+        "receiptDataUrl": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 750000,
+          "description": "Uploaded bank transfer payment receipt image or PDF data URL"
+        },
+        "receiptFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Original filename of uploaded receipt"
+        },
+        "hasConfirmedTransfer": {
+          "type": "boolean",
+          "description": "Customer confirmation that payment was transferred"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending Verification",
+            "Confirmed - Preparing for Delivery",
+            "Payment Not Confirmed",
+            "dispatched",
+            "delivered",
+            "cancelled"
+          ],
+          "description": "Order verification and delivery status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "orderNumber",
+        "customerId",
+        "customerName",
+        "customerPhone",
+        "state",
+        "deliveryAddress",
+        "deliveryLocation",
+        "deliveryNote",
+        "items",
+        "subtotalNgn",
+        "deliveryFeeNgn",
+        "totalNgn",
+        "receiptDataUrl",
+        "receiptFileName",
+        "hasConfirmedTransfer",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile containing contact details.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 24
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "phone", "email", "createdAt", "updatedAt"]
+    },
+    "SavedItem": {
+      "title": "SavedItem",
+      "description": "A product saved by a customer in their wishlist.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "priceNgn": {
+          "type": "number"
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 750000
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["productId", "name", "category", "priceNgn", "imageUrl", "savedAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable store catalog managed exclusively by gitvarieties@gmail.com."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Publicly readable store categories managed exclusively by gitvarieties@gmail.com."
+    },
+    "/storeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Publicly readable store settings and delivery fees managed exclusively by gitvarieties@gmail.com."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders with uploaded transfer receipt; anyone can submit a Pending Verification order, owner reads own orders, gitvarieties@gmail.com manages all."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private customer profile accessible strictly by the owning user or verified admin."
+    },
+    "/users/{userId}/savedItems/{productId}": {
+      "schema": { "$ref": "#/entities/SavedItem" },
+      "description": "Customer wishlist items strictly accessible by the owning user."
+    }
+  }
+}

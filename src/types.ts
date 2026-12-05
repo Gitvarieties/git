@@ -1,0 +1,308 @@
+export type ProductCategory = string;
+
+export type FashionSubCategory =
+  | 'All Fashion'
+  | 'Native Wears'
+  | 'Bags, Shoes & Clothes';
+
+export const FASHION_SUBCATEGORIES: Exclude<
+  FashionSubCategory,
+  'All Fashion'
+>[] = ['Bags, Shoes & Clothes', 'Native Wears'];
+
+export function isFashionCategoryName(category: string): boolean {
+  return /fashion/i.test(category);
+}
+
+export const NATIVE_WEAR_KEYWORDS_REGEX =
+  /\bankara\b|\bwax\b|aso[\s-]*oke|\bgele\b|\blace\b|\bsenator\b|\bagbada\b|\bboubou\b|\bkaftan\b|buba\s*&\s*sokoto|iro\s*&\s*buba|\biro\b|\bsokoto\b|native\s*wear/i;
+
+export function isNativeWearProduct(
+  product: Pick<Product, 'category' | 'subCategory' | 'name' | 'description'>
+): boolean {
+  if (product.subCategory?.trim().toLowerCase() === 'native wears') {
+    return true;
+  }
+  return NATIVE_WEAR_KEYWORDS_REGEX.test(
+    `${product.name} ${product.description}`
+  );
+}
+
+export interface CategoryShowcaseItem {
+  id?: string;
+  category: ProductCategory;
+  shortLabel: string;
+  subtitle: string;
+  imageUrl: string;
+  sortOrder?: number;
+}
+
+export const DEFAULT_PRODUCT_CATEGORIES: ProductCategory[] = [
+  'Household Essentials',
+  'Fashion - Bags, Clothes, Shoes and More',
+  'Food Items',
+  'Grocery',
+  'Toiletries',
+  'And Much More',
+];
+
+export const PRODUCT_CATEGORIES = DEFAULT_PRODUCT_CATEGORIES;
+
+export const DEFAULT_CATEGORY_SHOWCASE: CategoryShowcaseItem[] = [
+  {
+    id: 'cat-household-essentials',
+    category: 'Household Essentials',
+    shortLabel: 'Household Essentials',
+    subtitle: 'Flasks, kitchenware, storage jars & home care',
+    imageUrl: '/src/assets/images/cat_household_essentials_1796466399253.jpg',
+    sortOrder: 0,
+  },
+  {
+    id: 'cat-fashion',
+    category: 'Fashion - Bags, Clothes, Shoes and More',
+    shortLabel: 'Fashion',
+    subtitle: 'Bags, handbags, sneakers, heels, clothes, T-shirts & gowns',
+    imageUrl: '/src/assets/images/hero_variety_fashion_1796467349582.jpg',
+    sortOrder: 1,
+  },
+  {
+    id: 'cat-food-items',
+    category: 'Food Items',
+    shortLabel: 'Food Items',
+    subtitle: 'Rice, groundnut oil, palm oil, beans & spices',
+    imageUrl: '/src/assets/images/cat_food_items_1796466400264.jpg',
+    sortOrder: 2,
+  },
+  {
+    id: 'cat-grocery',
+    category: 'Grocery',
+    shortLabel: 'Grocery',
+    subtitle: 'Milk, noodles, tomato paste, sugar & pantry provisions',
+    imageUrl: '/src/assets/images/cat_grocery_items_1796466399538.jpg',
+    sortOrder: 3,
+  },
+  {
+    id: 'cat-toiletries',
+    category: 'Toiletries',
+    shortLabel: 'Toiletries',
+    subtitle: 'Body wash, soaps, lotions, oral care & tissues',
+    imageUrl: '/src/assets/images/cat_toiletries_care_1796466401123.jpg',
+    sortOrder: 4,
+  },
+  {
+    id: 'cat-and-much-more',
+    category: 'And Much More',
+    shortLabel: 'And Much More',
+    subtitle: 'Gift hampers, accessories, home accents & bundles',
+    imageUrl: '/src/assets/images/cat_variety_more_1796466400895.jpg',
+    sortOrder: 5,
+  },
+];
+
+export const CATEGORY_SHOWCASE = DEFAULT_CATEGORY_SHOWCASE;
+
+export interface Product {
+  id: string;
+  name: string;
+  category: ProductCategory;
+  subCategory?: string;
+  sizes?: string;
+  priceNgn: number;
+  oldPriceNgn?: number;
+  description: string;
+  imageUrl: string;
+  inStock: boolean;
+  featured: boolean;
+  isStarterPlaceholder?: boolean;
+}
+
+export interface CartItem {
+  product: Product;
+  quantity: number;
+}
+
+export type DeliveryLocation = string;
+
+export interface DeliveryZoneOption {
+  location: string;
+  feeNgn: number;
+  defaultState: string;
+}
+
+export const NATIONWIDE_DELIVERY_LOCATIONS: DeliveryZoneOption[] = [
+  {
+    location: 'Lagos - Abule Taylor / Abule Egba',
+    feeNgn: 1500,
+    defaultState: 'Lagos',
+  },
+  {
+    location: 'Lagos - Mainland (Ikeja / Surulere / Yaba)',
+    feeNgn: 3000,
+    defaultState: 'Lagos',
+  },
+  {
+    location: 'Lagos - Island (Lekki / Victoria Island / Ikoyi)',
+    feeNgn: 4500,
+    defaultState: 'Lagos',
+  },
+  {
+    location: 'Ogun State',
+    feeNgn: 4000,
+    defaultState: 'Ogun',
+  },
+  {
+    location: 'Oyo / Osun / Ondo / Ekiti',
+    feeNgn: 5000,
+    defaultState: 'Oyo',
+  },
+  {
+    location: 'Abuja / Port Harcourt / Other States',
+    feeNgn: 6000,
+    defaultState: 'FCT Abuja',
+  },
+  {
+    location: 'Pickup at Shop (8, Abiodun Aina, Abule Taylor)',
+    feeNgn: 0,
+    defaultState: 'Lagos',
+  },
+];
+
+export interface StoreSettings {
+  brandName: string;
+  tagline: string;
+  address: string;
+  phones: string[];
+  whatsappNumberDisplay: string;
+  whatsappUrl: string;
+  paymentMethod: string;
+  accountNumber: string;
+  accountName: string;
+  bankName: string;
+  paymentInstruction: string;
+  facebookName: string;
+  facebookUrl: string;
+  tiktokHandles: string[];
+  deliveryLocations: DeliveryZoneOption[];
+}
+
+export const DEFAULT_STORE_SETTINGS: StoreSettings = {
+  brandName: 'Git Varieties and Essentials Store',
+  tagline: 'Shop Smart, Live Better',
+  address: '8, Abiodun Aina, Abule Taylor, Lagos State, Nigeria',
+  phones: ['09164030736', '09075552097'],
+  whatsappNumberDisplay: '09164030736',
+  whatsappUrl: 'https://wa.me/2349164030736',
+  paymentMethod: 'BANK TRANSFER',
+  accountNumber: '5000723301',
+  accountName: 'Git Varieties and Essentials Store',
+  bankName: 'Moniepoint',
+  paymentInstruction:
+    'Transfer the exact total to this account, upload your payment receipt below, and tick "I have sent the money".',
+  facebookName: 'Elizabeth Iyantan Matthew',
+  facebookUrl:
+    'https://www.facebook.com/search/top?q=Elizabeth%20Iyantan%20Matthew',
+  tiktokHandles: ['@hightee841', '@mumcytee1'],
+  deliveryLocations: NATIONWIDE_DELIVERY_LOCATIONS,
+};
+
+export type OrderStatus =
+  | 'Pending Verification'
+  | 'Confirmed - Preparing for Delivery'
+  | 'Payment Not Confirmed'
+  | 'dispatched'
+  | 'delivered'
+  | 'cancelled';
+
+export interface OrderItem {
+  productId: string;
+  name: string;
+  priceNgn: number;
+  quantity: number;
+  imageUrl: string;
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  state: string;
+  deliveryAddress: string;
+  deliveryLocation: DeliveryLocation;
+  deliveryNote: string;
+  items: OrderItem[];
+  subtotalNgn: number;
+  deliveryFeeNgn: number;
+  totalNgn: number;
+  receiptDataUrl: string;
+  receiptFileName: string;
+  hasConfirmedTransfer: boolean;
+  status: OrderStatus;
+  createdAt?: Date;
+}
+
+export interface UserProfile {
+  uid: string;
+  name: string;
+  phone: string;
+  email: string;
+}
+
+export interface LocalAccount {
+  name: string;
+  phone: string;
+  email: string;
+  password: string;
+}
+
+export interface SavedItem {
+  productId: string;
+  name: string;
+  category: ProductCategory;
+  priceNgn: number;
+  imageUrl: string;
+}
+
+export const ADMIN_EMAIL = 'gitvarieties@gmail.com';
+
+export const STORE_PAYMENT = {
+  method: 'BANK TRANSFER',
+  accountNumber: '5000723301',
+  accountName: 'Git Varieties and Essentials Store',
+  bankName: 'Moniepoint',
+  instruction:
+    'Transfer the exact total to this account, upload your payment receipt below, and tick "I have sent the money".',
+} as const;
+
+export const STORE_CONTACT = {
+  brandName: 'Git Varieties and Essentials Store',
+  tagline: 'Shop Smart, Live Better',
+  logoPath: '/assets/aistudio/IMG-20261203-WA8329_8f721739.jpg',
+  welcomePopupImagePath: '/assets/aistudio/IMG-20261203-WA0039_67f93973.jpg',
+  heroImagePath: '/assets/aistudio/IMG-20261203-WA0039_67f93973.jpg',
+  address: '8, Abiodun Aina, Abule Taylor, Lagos State, Nigeria',
+  phones: ['09164030736', '09075552097'],
+  whatsappNumberDisplay: '09164030736',
+  whatsappUrl: 'https://wa.me/2349164030736',
+  facebookName: 'Elizabeth Iyantan Matthew',
+  facebookUrl:
+    'https://www.facebook.com/search/top?q=Elizabeth%20Iyantan%20Matthew',
+  tiktokAccounts: [
+    { handle: '@hightee841', url: 'https://www.tiktok.com/@hightee841' },
+    { handle: '@mumcytee1', url: 'https://www.tiktok.com/@mumcytee1' },
+  ],
+  designerCredit:
+    'This Website/App is designed by D.S Olusola +2348060428021',
+} as const;
+
+export function buildWhatsAppUrlFromDisplay(rawPhone: string): string {
+  const digits = rawPhone.replace(/\D/g, '');
+  if (!digits) return STORE_CONTACT.whatsappUrl;
+  const normalized = digits.startsWith('0')
+    ? `234${digits.slice(1)}`
+    : digits.startsWith('234')
+    ? digits
+    : `234${digits}`;
+  return `https://wa.me/${normalized}`;
+}

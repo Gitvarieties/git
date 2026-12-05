@@ -1,0 +1,6 @@
+{
+  "name": "Git Varieties and Essentials Store",
+  "description": "Git Varieties and Essentials Store — Shop Smart, Live Better. Online store in Lagos, Nigeria for Household Essentials, Fashion (Bags, Clothes, Shoes, Gowns), Food Items, Grocery, Toiletries, and more.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
