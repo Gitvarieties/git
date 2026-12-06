@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -33,6 +33,7 @@ interface CartDrawerProps {
   onRemoveItem: (productId: string) => void;
   onClearCart: () => void;
   onOrderCreated?: (order: Order) => void;
+  defaultCustomerName?: string;
   storeSettings?: StoreSettings;
 }
 
@@ -112,6 +113,7 @@ export function CartDrawer({
   onRemoveItem,
   onClearCart,
   onOrderCreated,
+  defaultCustomerName = '',
   storeSettings = DEFAULT_STORE_SETTINGS,
 }: CartDrawerProps) {
   const deliveryLocations =
@@ -120,7 +122,7 @@ export function CartDrawer({
       : DEFAULT_STORE_SETTINGS.deliveryLocations;
 
   const [step, setStep] = useState<DrawerStep>('cart');
-  const [customerName, setCustomerName] = useState('');
+  const [customerName, setCustomerName] = useState(defaultCustomerName);
   const [customerPhone, setCustomerPhone] = useState('');
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation>(
     deliveryLocations[0].location
@@ -139,6 +141,12 @@ export function CartDrawer({
   const [copiedAcct, setCopiedAcct] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (defaultCustomerName && !customerName) {
+      setCustomerName(defaultCustomerName);
+    }
+  }, [defaultCustomerName, customerName]);
 
   if (!isOpen) return null;
 

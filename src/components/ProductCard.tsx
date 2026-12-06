@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Heart, ShoppingBag, Sparkles } from 'lucide-react';
+import { Check, Heart, ShoppingBag, Sparkles, Star } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
 import { type Product } from '../types';
 
@@ -100,6 +100,19 @@ export function ProductCard({
           <p className="mt-2 text-xs font-medium text-[#5B21B6]">
             Sizes: <span className="text-[#4A3B5C]">{product.sizes}</span>
           </p>
+        )}
+
+        {product.reviews && product.reviews.length > 0 && (
+          <div className="mt-2 flex items-center gap-1 text-xs text-[#57486B]">
+            <Star className="w-3.5 h-3.5 fill-[#C9972C] text-[#C9972C]" aria-hidden="true" />
+            <span className="font-semibold text-[#1E122B] tabular-nums">
+              {(
+                product.reviews.reduce((sum, r) => sum + r.rating, 0) /
+                product.reviews.length
+              ).toFixed(1)}
+            </span>
+            <span>({product.reviews.length})</span>
+          </div>
         )}
 
         <div className="mt-auto pt-4">

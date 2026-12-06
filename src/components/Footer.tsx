@@ -1,6 +1,7 @@
 import React from 'react';
-import { Phone, MapPin, Landmark } from 'lucide-react';
+import { Phone, MapPin, Landmark, Mail } from 'lucide-react';
 import {
+  ADMIN_EMAIL,
   DEFAULT_STORE_SETTINGS,
   STORE_CONTACT,
   type StoreSettings,
@@ -46,7 +47,7 @@ export function Footer({
               </div>
             </div>
             <p className="text-sm text-[#D6CBE3] leading-relaxed">
-              Your one-stop store for Household Essentials, Fashion (Bags, Handbags, Clothes, T-shirts, Sneakers, Heels &amp; Gowns), Food Items, Grocery, Toiletries, and more — delivering nationwide across Nigeria.
+              Your one-stop store for Household Essentials, Fashion (Bags, Handbags, Clothes, T-shirts, Sneakers, Heels, Gowns &amp; Native Wears), Food Items, Grocery, Toiletries, and more — delivering nationwide across Nigeria.
             </p>
             <div className="flex items-start gap-2 text-sm text-[#EAE2F3]">
               <MapPin className="w-4 h-4 text-[#DFC484] shrink-0 mt-0.5" />
@@ -57,12 +58,12 @@ export function Footer({
             </div>
           </div>
 
-          {/* Contact & Quick Links Column (NO Admin link) */}
+          {/* Store Contact + Navigation & Policy Links Column (NO Admin link) */}
           <div className="space-y-3.5">
             <h3 className="text-sm font-semibold uppercase tracking-wider text-[#DFC484]">
-              Store Contact
+              Store &amp; Policies
             </h3>
-            <div className="space-y-2.5 text-sm">
+            <div className="space-y-2 text-sm">
               <div className="flex items-start gap-2 text-[#EAE2F3]">
                 <Phone className="w-4 h-4 text-[#DFC484] shrink-0 mt-0.5" />
                 <div>
@@ -84,35 +85,87 @@ export function Footer({
               </div>
 
               <a
-                href={storeSettings.whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={`mailto:${ADMIN_EMAIL}`}
                 className="inline-flex items-center gap-2 text-[#EAE2F3] hover:text-white transition-colors"
               >
-                <WhatsAppIcon className="w-4 h-4 text-[#4ADE80] shrink-0" />
-                <span>WhatsApp: {storeSettings.whatsappNumberDisplay}</span>
+                <Mail className="w-4 h-4 text-[#DFC484] shrink-0" />
+                <span>{ADMIN_EMAIL}</span>
               </a>
+
+              <div>
+                <a
+                  href={storeSettings.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 text-[#EAE2F3] hover:text-white transition-colors"
+                >
+                  <WhatsAppIcon className="w-4 h-4 text-[#4ADE80] shrink-0" />
+                  <span>WhatsApp: {storeSettings.whatsappNumberDisplay}</span>
+                </a>
+              </div>
             </div>
 
-            <div className="pt-2 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            <div className="pt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:text-sm">
               <button
                 type="button"
-                onClick={() => onNavigate('home', 'catalog')}
-                className="text-[#D6CBE3] hover:text-white cursor-pointer"
+                onClick={() => onNavigate('home', 'products-grid')}
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
               >
                 Shop Catalog
               </button>
               <button
                 type="button"
+                onClick={() => onNavigate('about')}
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
+              >
+                About Us
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('blog')}
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
+              >
+                Blog / Journal
+              </button>
+              <button
+                type="button"
                 onClick={() => onNavigate('contact')}
-                className="text-[#D6CBE3] hover:text-white cursor-pointer"
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
               >
                 Contact Us
               </button>
               <button
                 type="button"
+                onClick={() => onNavigate('shipping')}
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
+              >
+                Shipping &amp; Returns
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('privacy')}
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('cookies')}
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
+              >
+                Cookie Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('terms')}
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
+              >
+                Terms &amp; Conditions
+              </button>
+              <button
+                type="button"
                 onClick={() => onNavigate('me')}
-                className="text-[#D6CBE3] hover:text-white cursor-pointer"
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
               >
                 My Account
               </button>

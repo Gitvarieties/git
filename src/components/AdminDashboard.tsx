@@ -867,9 +867,11 @@ export function AdminDashboard({
     );
   }
 
-  // Gate 2: Signed in as ANY email other than gitvarieties@gmail.com
+  // Gate 2: Signed in as non-admin OR unverified admin email
   if (!isAuthorizedAdmin) {
     const activeEmail = user?.email || localUser?.email || 'Unknown user';
+    const isUnverifiedAdminEmail =
+      user?.email?.trim().toLowerCase() === ADMIN_EMAIL && !user.emailVerified;
     return (
       <section className="max-w-md mx-auto px-4 py-16">
         <div className="bg-white border border-[#E8DFF0] rounded-2xl p-8 text-center shadow-sm">
@@ -877,22 +879,36 @@ export function AdminDashboard({
             <Lock className="w-5 h-5" />
           </div>
           <h1 className="font-display text-2xl font-semibold text-[#1E122B] mb-2">
-            Access Restricted
+            {isUnverifiedAdminEmail ? 'Verify Admin Account' : 'Access Restricted'}
           </h1>
           <p className="text-sm text-[#57486B] leading-relaxed mb-2">
             Signed in as <strong className="text-[#1E122B]">{activeEmail}</strong>.
           </p>
           <p className="text-sm text-[#57486B] leading-relaxed mb-6">
-            Only <strong className="text-[#1E122B]">{ADMIN_EMAIL}</strong> can open the Admin Dashboard. All other accounts are normal customer accounts only.
+            {isUnverifiedAdminEmail
+              ? `Admin access for ${ADMIN_EMAIL} requires verified credentials. Sign in with Google below for instant verified access.`
+              : `Only ${ADMIN_EMAIL} can open the Admin Dashboard. All other accounts are normal customer accounts only.`}
           </p>
-          <button
-            type="button"
-            onClick={() => void onLogout()}
-            className="w-full h-11 px-5 border border-[#D4C3E8] text-[#1E122B] text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Log Out</span>
-          </button>
+          <div className="space-y-2.5">
+            {isUnverifiedAdminEmail && (
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={handleGoogleSignIn}
+                className="w-full h-11 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {authLoading ? 'Signing in...' : 'Sign in with Google'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void onLogout()}
+              className="w-full h-11 px-5 border border-[#D4C3E8] text-[#1E122B] text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Log Out</span>
+            </button>
+          </div>
         </div>
       </section>
     );

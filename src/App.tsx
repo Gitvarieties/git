@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { ArrowRight, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
+import { AboutPage } from './components/AboutPage';
 import { AdminDashboard } from './components/AdminDashboard';
+import { BlogPage } from './components/BlogPage';
 import { BottomNav, type BottomNavTab } from './components/BottomNav';
 import { CartDrawer } from './components/CartDrawer';
 import { ContactUsPage } from './components/ContactUsPage';
@@ -9,19 +11,30 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { GitAssistant } from './components/GitAssistant';
 import { Header, type ActivePage } from './components/Header';
+import { HomeRichSections } from './components/HomeRichSections';
 import { LagosClockBar } from './components/LagosClockBar';
+import {
+  PrivacyPolicyPage,
+  ShippingReturnsPage,
+  TermsPage,
+} from './components/LegalPages';
 import { MePage } from './components/MePage';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
+import { SignInPage } from './components/SignInPage';
+import { SignUpPage } from './components/SignUpPage';
 import { WhatsAppIcon } from './components/SocialIcons';
 import { WelcomeModal } from './components/WelcomeModal';
+import { BLOG_POSTS } from './data/blogPosts';
 import { INITIAL_PRODUCTS } from './data/initialProducts';
 import {
+  addProductReviewInStore,
   auth,
   fetchCatalogProducts,
   fetchSavedItems,
   fetchStoreCategories,
   fetchStoreSettings,
+  generateSafeId,
   isVerifiedAdmin,
   removeProductFromWishlist,
   saveProductToWishlist,
@@ -31,13 +44,11 @@ import {
 import {
   getLocalCatalogOverride,
   getLocalCategoriesOverride,
-  getLocalSession,
   getLocalSettingsOverride,
   saveLocalOrderHistory,
   signOutLocalAccount,
 } from './lib/localAuth';
 import {
-  ADMIN_EMAIL,
   DEFAULT_CATEGORY_SHOWCASE,
   DEFAULT_STORE_SETTINGS,
   isFashionCategoryName,
@@ -46,26 +57,133 @@ import {
   type CartItem,
   type CategoryShowcaseItem,
   type FashionSubCategory,
-  type LocalAccount,
   type Product,
   type ProductCategory,
+  type ProductReview,
   type SavedItem,
   type StoreSettings,
 } from './types';
 
-function isSecretAdminRoute(): boolean {
-  if (typeof window === 'undefined') return false;
-  const p = window.location.pathname.toLowerCase();
-  return p === '/admin' || p.startsWith('/admin/');
+const LOCAL_REVIEWS_KEY = 'git_varieties_product_reviews';
+
+interface ParsedRoute {
+  page: ActivePage;
+  blogSlug: string | null;
+  section: 'home' | 'shop';
+}
+
+function parseRouteFromPathname(): ParsedRoute {
+  if (typeof window === 'undefined') {
+    return { page: 'home', blogSlug: null, section: 'home' };
+  }
+  const raw = window.location.pathname.replace(/\/+$/, '') || '/';
+  const lower = raw.toLowerCase();
+
+  if (lower === '/admin' || lower.startsWith('/admin/')) {
+    return { page: 'admin', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/signin' || lower.startsWith('/signin/')) {
+    return { page: 'signin', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/signup' || lower.startsWith('/signup/')) {
+    return { page: 'signup', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/contact') {
+    return { page: 'contact', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/me') {
+    return { page: 'me', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/about') {
+    return { page: 'about', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/privacy-policy') {
+    return { page: 'privacy', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/cookie-policy') {
+    return { page: 'cookies', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/terms') {
+    return { page: 'terms', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/shipping-and-returns') {
+    return { page: 'shipping', blogSlug: null, section: 'home' };
+  }
+  if (lower === '/blog') {
+    return { page: 'blog', blogSlug: null, section: 'home' };
+  }
+  if (lower.startsWith('/blog/')) {
+    const slug = decodeURIComponent(raw.slice('/blog/'.length)).trim();
+    return { page: 'blog', blogSlug: slug || null, section: 'home' };
+  }
+  if (lower === '/shop') {
+    return { page: 'home', blogSlug: null, section: 'shop' };
+  }
+  return { page: 'home', blogSlug: null, section: 'home' };
+}
+
+function getPathForRoute(
+  page: ActivePage,
+  blogSlug?: string | null,
+  sectionId?: string
+): string {
+  switch (page) {
+    case 'admin':
+      return '/admin';
+    case 'signin':
+      return '/signin';
+    case 'signup':
+      return '/signup';
+    case 'contact':
+      return '/contact';
+    case 'me':
+      return '/me';
+    case 'about':
+      return '/about';
+    case 'privacy':
+      return '/privacy-policy';
+    case 'cookies':
+      return '/cookie-policy';
+    case 'terms':
+      return '/terms';
+    case 'shipping':
+      return '/shipping-and-returns';
+    case 'blog':
+      return blogSlug ? `/blog/${encodeURIComponent(blogSlug)}` : '/blog';
+    default:
+      return sectionId === 'products-grid' || sectionId === 'catalog'
+        ? '/shop'
+        : '/';
+  }
+}
+
+function loadLocalReviewsMap(): Record<string, ProductReview[]> {
+  try {
+    const raw = localStorage.getItem(LOCAL_REVIEWS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, ProductReview[]>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 function StorefrontApp() {
-  const [activePage, setActivePage] = useState<ActivePage>(() =>
-    isSecretAdminRoute() ? 'admin' : 'home'
+  const [initialRoute] = useState<ParsedRoute>(() => parseRouteFromPathname());
+  const [activePage, setActivePage] = useState<ActivePage>(initialRoute.page);
+  const [activeBlogSlug, setActiveBlogSlug] = useState<string | null>(
+    initialRoute.blogSlug
   );
-  const [activeBottomTab, setActiveBottomTab] = useState<BottomNavTab>('home');
-  const [popupClosed, setPopupClosed] = useState<boolean>(() =>
-    isSecretAdminRoute()
+  const [activeHomeSection, setActiveHomeSection] = useState<'home' | 'shop'>(
+    initialRoute.section
+  );
+  const [activeBottomTab, setActiveBottomTab] = useState<BottomNavTab>(
+    initialRoute.section === 'shop' ? 'shop' : 'home'
+  );
+  const [popupClosed, setPopupClosed] = useState<boolean>(
+    () => initialRoute.page !== 'home' || initialRoute.section === 'shop'
   );
   const showWelcome = activePage === 'home' && !popupClosed;
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,15 +193,15 @@ function StorefrontApp() {
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [localUser, setLocalUser] = useState<LocalAccount | null>(() =>
-    getLocalSession()
-  );
   const [isGuest, setIsGuest] = useState(false);
 
   const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
   const [localProductsOverride, setLocalProductsOverride] = useState<Product[] | null>(
     () => getLocalCatalogOverride()
   );
+  const [localReviewsMap, setLocalReviewsMap] = useState<
+    Record<string, ProductReview[]>
+  >(() => loadLocalReviewsMap());
   const [firestoreCategories, setFirestoreCategories] = useState<CategoryShowcaseItem[]>([]);
   const [localCategoriesOverride, setLocalCategoriesOverride] = useState<
     CategoryShowcaseItem[] | null
@@ -112,7 +230,7 @@ function StorefrontApp() {
     }
   });
 
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
 
   const refreshStoreData = async () => {
     setCatalogLoading(true);
@@ -137,6 +255,7 @@ function StorefrontApp() {
   };
 
   useEffect(() => {
+    signOutLocalAccount();
     void testConnection();
     void refreshStoreData();
 
@@ -149,19 +268,89 @@ function StorefrontApp() {
     });
 
     const handlePopState = () => {
-      if (isSecretAdminRoute()) {
-        setActivePage('admin');
-      } else {
-        setActivePage('home');
+      const next = parseRouteFromPathname();
+      setActivePage(next.page);
+      setActiveBlogSlug(next.blogSlug);
+      setActiveHomeSection(next.section);
+      if (next.page === 'home') {
+        setActiveBottomTab(next.section === 'shop' ? 'shop' : 'home');
       }
     };
     window.addEventListener('popstate', handlePopState);
+
+    if (initialRoute.page === 'home' && initialRoute.section === 'shop') {
+      window.setTimeout(() => {
+        document.getElementById('products-grid')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      }, 120);
+    }
 
     return () => {
       unsubscribe();
       window.removeEventListener('popstate', handlePopState);
     };
-  }, []);
+  }, [initialRoute.page, initialRoute.section]);
+
+  // Keep browser document.title synced across routes
+  useEffect(() => {
+    const brand = storeSettings.brandName || STORE_CONTACT.brandName;
+    if (activePage === 'blog') {
+      const post = activeBlogSlug
+        ? BLOG_POSTS.find((p) => p.slug === activeBlogSlug)
+        : null;
+      document.title = post
+        ? `${post.title} | ${brand}`
+        : `Shopping Blog & Guides | ${brand}`;
+    } else if (activePage === 'about') {
+      document.title = `About Us | ${brand}`;
+    } else if (activePage === 'contact') {
+      document.title = `Contact Us | ${brand}`;
+    } else if (activePage === 'privacy') {
+      document.title = `Privacy Policy | ${brand}`;
+    } else if (activePage === 'cookies') {
+      document.title = `Cookie Policy | ${brand}`;
+    } else if (activePage === 'terms') {
+      document.title = `Terms & Conditions | ${brand}`;
+    } else if (activePage === 'shipping') {
+      document.title = `Shipping & Returns | ${brand}`;
+    } else if (activePage === 'signin') {
+      document.title = `Sign In | ${brand}`;
+    } else if (activePage === 'signup') {
+      document.title = `Create Account | ${brand}`;
+    } else if (activePage === 'me') {
+      document.title = `My Account | ${brand}`;
+    } else if (activePage === 'admin') {
+      document.title = `Store Admin | ${brand}`;
+    } else if (activeHomeSection === 'shop') {
+      document.title = `Shop All Products | ${brand}`;
+    } else {
+      document.title = `${brand} — ${storeSettings.tagline || STORE_CONTACT.tagline}`;
+    }
+  }, [
+    activePage,
+    activeBlogSlug,
+    activeHomeSection,
+    storeSettings.brandName,
+    storeSettings.tagline,
+  ]);
+
+  // Redirect logged-in users away from /signin or /signup to Home,
+  // and logged-out non-guest users accessing /me directly to /signin.
+  useEffect(() => {
+    if (!authReady) return;
+    if (user && (activePage === 'signin' || activePage === 'signup')) {
+      window.history.replaceState({}, '', '/');
+      setActivePage('home');
+      setActiveHomeSection('home');
+      setActiveBottomTab('home');
+    } else if (!user && !isGuest && activePage === 'me') {
+      window.history.replaceState({}, '', '/signin');
+      setActivePage('signin');
+      setActiveBottomTab('me');
+    }
+  }, [authReady, user, isGuest, activePage]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -210,12 +399,31 @@ function StorefrontApp() {
     firestoreProducts.length === 0 &&
     (!localProductsOverride || localProductsOverride.length === 0);
 
-  const rawProducts =
+  const baseProducts =
     firestoreProducts.length > 0
       ? firestoreProducts
       : localProductsOverride && localProductsOverride.length > 0
       ? localProductsOverride
       : INITIAL_PRODUCTS;
+
+  const rawProducts: Product[] = useMemo(() => {
+    return baseProducts.map((item) => {
+      const localRevs = localReviewsMap[item.id] ?? [];
+      const remoteRevs = item.reviews ?? [];
+      if (localRevs.length === 0) return item;
+      const seenIds = new Set(remoteRevs.map((r) => r.id));
+      const merged = [...remoteRevs, ...localRevs.filter((r) => !seenIds.has(r.id))];
+      return { ...item, reviews: merged };
+    });
+  }, [baseProducts, localReviewsMap]);
+
+  const selectedProduct = useMemo(
+    () =>
+      selectedProductId
+        ? rawProducts.find((p) => p.id === selectedProductId) ?? null
+        : null,
+    [rawProducts, selectedProductId]
+  );
 
   const isViewingFashion =
     selectedCategory !== 'All' && isFashionCategoryName(selectedCategory);
@@ -277,10 +485,7 @@ function StorefrontApp() {
     [savedItems]
   );
 
-  const isAdminSession =
-    isVerifiedAdmin(user) ||
-    (Boolean(localUser) &&
-      localUser?.email?.trim().toLowerCase() === ADMIN_EMAIL);
+  const isAdminSession = isVerifiedAdmin(user);
 
   const handleToggleSaveProduct = async (product: Product) => {
     const exists = savedIds.has(product.id);
@@ -353,17 +558,96 @@ function StorefrontApp() {
     setCartItems((prev) => prev.filter((item) => item.product.id !== productId));
   };
 
-  const handleNavigate = (page: ActivePage, sectionId?: string) => {
-    if (page !== 'admin' && isSecretAdminRoute()) {
-      window.history.pushState({}, '', '/');
-    } else if (page === 'admin' && !isSecretAdminRoute()) {
-      window.history.pushState({}, '', '/admin');
+  const handleSubmitProductReview = async (
+    product: Product,
+    reviewInput: { author: string; rating: number; comment: string }
+  ) => {
+    const cleanReview: ProductReview = {
+      id: generateSafeId('rev'),
+      author: reviewInput.author.trim().slice(0, 80) || 'Verified Shopper',
+      rating: Math.min(5, Math.max(1, Math.round(reviewInput.rating))),
+      comment: reviewInput.comment.trim().slice(0, 400),
+      createdAt: new Date().toISOString(),
+    };
+
+    const existsInFirestore = firestoreProducts.some((p) => p.id === product.id);
+    if (existsInFirestore && user) {
+      try {
+        const updatedReviews = await addProductReviewInStore(
+          product.id,
+          reviewInput,
+          product.reviews ?? []
+        );
+        setFirestoreProducts((prev) =>
+          prev.map((p) =>
+            p.id === product.id ? { ...p, reviews: updatedReviews } : p
+          )
+        );
+        return;
+      } catch {
+        // Fallback to local review state if transient cloud write fails
+      }
     }
 
-    setActivePage(page);
-    if (page === 'me' || page === 'admin') {
+    setLocalReviewsMap((prev) => {
+      const nextForProduct = [cleanReview, ...(prev[product.id] ?? [])].slice(0, 50);
+      const nextMap = { ...prev, [product.id]: nextForProduct };
+      try {
+        localStorage.setItem(LOCAL_REVIEWS_KEY, JSON.stringify(nextMap));
+      } catch {
+        // Ignore storage errors
+      }
+      return nextMap;
+    });
+  };
+
+  const handleOpenBlogSlug = (slug: string | null) => {
+    setActivePage('blog');
+    setActiveBlogSlug(slug);
+    const nextPath = getPathForRoute('blog', slug);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigate = (page: ActivePage, sectionId?: string) => {
+    let targetPage: ActivePage = page;
+    if (page === 'me' && !user && !isGuest) {
+      targetPage = 'signin';
+    } else if ((page === 'signin' || page === 'signup') && user) {
+      targetPage = 'home';
+    }
+
+    if (targetPage === 'blog') {
+      setActiveBlogSlug(null);
+    }
+
+    const nextHomeSection: 'home' | 'shop' =
+      targetPage === 'home' &&
+      (sectionId === 'products-grid' || sectionId === 'catalog')
+        ? 'shop'
+        : 'home';
+    setActiveHomeSection(nextHomeSection);
+
+    const nextPath = getPathForRoute(
+      targetPage,
+      targetPage === 'blog' ? null : undefined,
+      sectionId
+    );
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+
+    setActivePage(targetPage);
+    if (
+      targetPage === 'me' ||
+      targetPage === 'admin' ||
+      targetPage === 'signin' ||
+      targetPage === 'signup'
+    ) {
       setActiveBottomTab('me');
-    } else if (page === 'home') {
+    } else if (targetPage === 'home') {
       if (sectionId === 'categories-section') {
         setActiveBottomTab('categories');
       } else if (sectionId === 'products-grid' || sectionId === 'catalog') {
@@ -373,7 +657,7 @@ function StorefrontApp() {
       }
     }
 
-    if (page === 'home' && sectionId) {
+    if (targetPage === 'home' && sectionId) {
       window.setTimeout(() => {
         const el = document.getElementById(sectionId);
         el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -399,12 +683,11 @@ function StorefrontApp() {
 
   const handleAdminLogout = async () => {
     signOutLocalAccount();
-    setLocalUser(null);
     setIsGuest(false);
     if (user) {
       await signOutAdmin();
     }
-    handleNavigate('me');
+    handleNavigate('signin');
   };
 
   const handleProductsChanged = (nextProducts: Product[]) => {
@@ -423,9 +706,12 @@ function StorefrontApp() {
 
   const resolvedBottomTab: BottomNavTab | null = cartOpen
     ? 'cart'
-    : activePage === 'me' || activePage === 'admin'
+    : activePage === 'me' ||
+      activePage === 'admin' ||
+      activePage === 'signin' ||
+      activePage === 'signup'
     ? 'me'
-    : activePage === 'contact'
+    : activePage !== 'home'
     ? null
     : activeBottomTab;
 
@@ -433,6 +719,7 @@ function StorefrontApp() {
     <div className="min-h-screen flex flex-col bg-[#FAF8FB] text-[#1E122B]">
       <Header
         activePage={activePage}
+        activeSection={activeHomeSection}
         onNavigate={handleNavigate}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -441,11 +728,18 @@ function StorefrontApp() {
         brandName={storeSettings.brandName}
       />
 
+      {/* Clean empty / hidden AdSense container below header until approval */}
+      <div
+        aria-hidden="true"
+        className="hidden"
+        data-adsense-slot="below-header"
+      />
+
       <main className="flex-1">
         {activePage === 'admin' || (activePage === 'me' && isAdminSession) ? (
           <AdminDashboard
             user={user}
-            localUser={localUser}
+            localUser={null}
             authReady={authReady}
             activeProducts={rawProducts}
             usingStarterCatalog={usingStarterCatalog}
@@ -458,6 +752,69 @@ function StorefrontApp() {
             onRefreshAll={refreshStoreData}
             onLogout={handleAdminLogout}
           />
+        ) : activePage === 'signin' ? (
+          <SignInPage
+            onNavigateToSignUp={() => handleNavigate('signup')}
+            onAuthSuccess={() => {
+              setIsGuest(false);
+              window.history.pushState({}, '', '/');
+              setActivePage('home');
+              setActiveBottomTab('home');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onContinueAsGuest={() => {
+              setIsGuest(true);
+              window.history.pushState({}, '', '/me');
+              setActivePage('me');
+              setActiveBottomTab('me');
+            }}
+            storeSettings={storeSettings}
+          />
+        ) : activePage === 'signup' ? (
+          <SignUpPage
+            onNavigateToSignIn={() => handleNavigate('signin')}
+            onAuthSuccess={() => {
+              setIsGuest(false);
+              window.history.pushState({}, '', '/');
+              setActivePage('home');
+              setActiveBottomTab('home');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onContinueAsGuest={() => {
+              setIsGuest(true);
+              window.history.pushState({}, '', '/me');
+              setActivePage('me');
+              setActiveBottomTab('me');
+            }}
+            storeSettings={storeSettings}
+          />
+        ) : activePage === 'about' ? (
+          <AboutPage
+            onNavigate={handleNavigate}
+            storeSettings={storeSettings}
+          />
+        ) : activePage === 'blog' ? (
+          <BlogPage
+            initialSlug={activeBlogSlug}
+            onSelectPostSlug={handleOpenBlogSlug}
+            onNavigate={handleNavigate}
+          />
+        ) : activePage === 'privacy' || activePage === 'cookies' ? (
+          <PrivacyPolicyPage
+            onNavigate={handleNavigate}
+            storeSettings={storeSettings}
+            focusCookies={activePage === 'cookies'}
+          />
+        ) : activePage === 'terms' ? (
+          <TermsPage
+            onNavigate={handleNavigate}
+            storeSettings={storeSettings}
+          />
+        ) : activePage === 'shipping' ? (
+          <ShippingReturnsPage
+            onNavigate={handleNavigate}
+            storeSettings={storeSettings}
+          />
         ) : activePage === 'contact' ? (
           <ContactUsPage
             onBackToShop={() => handleNavigate('home', 'catalog')}
@@ -467,11 +824,19 @@ function StorefrontApp() {
           <MePage
             user={user}
             authReady={authReady}
-            localUser={localUser}
-            onLocalUserChange={setLocalUser}
             isGuest={isGuest}
-            onContinueAsGuest={() => setIsGuest(true)}
-            onExitGuest={() => setIsGuest(false)}
+            onNavigateToSignIn={() => {
+              setIsGuest(false);
+              handleNavigate('signin');
+            }}
+            onNavigateToSignUp={() => {
+              setIsGuest(false);
+              handleNavigate('signup');
+            }}
+            onLoggedOut={() => {
+              setIsGuest(false);
+              handleNavigate('signin');
+            }}
             savedItems={savedItems}
             onRemoveSavedItem={(id) => void handleRemoveSavedItem(id)}
             allProducts={generalPublicProducts}
@@ -662,7 +1027,7 @@ function StorefrontApp() {
                   <div>
                     <h2 className="font-display text-2xl font-semibold text-[#1E122B]">
                       {selectedCategory === 'All'
-                        ? 'All Store Products'
+                        ? 'Featured Store Products'
                         : isViewingFashion && fashionSubCategory === 'Native Wears'
                         ? 'Fashion · Native Wears'
                         : isViewingFashion &&
@@ -789,58 +1154,51 @@ function StorefrontApp() {
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {filteredProducts.map((product) => (
-                    <ProductCard
-                      key={product.id}
-                      product={product}
-                      isSaved={savedIds.has(product.id)}
-                      onToggleSave={(p) => void handleToggleSaveProduct(p)}
-                      onAddToCart={handleAddToCart}
-                      onSelectProduct={setSelectedProduct}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {filteredProducts.slice(0, 6).map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        isSaved={savedIds.has(product.id)}
+                        onToggleSave={(p) => void handleToggleSaveProduct(p)}
+                        onAddToCart={handleAddToCart}
+                        onSelectProduct={(p) => setSelectedProductId(p.id)}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Clean empty / hidden AdSense container between product rows until approval */}
+                  <div
+                    aria-hidden="true"
+                    className="hidden"
+                    data-adsense-slot="between-products"
+                  />
+
+                  {filteredProducts.length > 6 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-6">
+                      {filteredProducts.slice(6).map((product) => (
+                        <ProductCard
+                          key={product.id}
+                          product={product}
+                          isSaved={savedIds.has(product.id)}
+                          onToggleSave={(p) => void handleToggleSaveProduct(p)}
+                          onAddToCart={handleAddToCart}
+                          onSelectProduct={(p) => setSelectedProductId(p.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </section>
 
-            {/* Section 3: Nationwide Quality & Delivery Promise */}
-            <section className="border-t border-[#E8DFF0] bg-white">
-              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                  <div className="space-y-2">
-                    <Sparkles className="w-5 h-5 text-[#9A6E15]" aria-hidden="true" />
-                    <h3 className="font-display text-lg font-semibold text-[#1E122B]">
-                      All Your Needs at Cheapest Prices
-                    </h3>
-                    <p className="text-sm text-[#57486B] leading-relaxed">
-                      From Household Essentials, Food Items, Grocery, and Toiletries to Bags, Handbags, Sneakers, Heels, T-shirts, Clothes, and Gowns.
-                    </p>
-                  </div>
-
-                  <div className="space-y-2">
-                    <MapPin className="w-5 h-5 text-[#5B21B6]" aria-hidden="true" />
-                    <h3 className="font-display text-lg font-semibold text-[#1E122B]">
-                      Fast Nationwide Delivery
-                    </h3>
-                    <p className="text-sm text-[#57486B] leading-relaxed">
-                      Delivering nationwide across Lagos, Ogun, Oyo, Osun, Ondo, Ekiti, Abuja, Port Harcourt, and all Nigerian states from {storeSettings.address}.
-                    </p>
-                  </div>
-
-                  <div className="space-y-2">
-                    <ShieldCheck className="w-5 h-5 text-[#9A6E15]" aria-hidden="true" />
-                    <h3 className="font-display text-lg font-semibold text-[#1E122B]">
-                      Direct WhatsApp &amp; Call Support
-                    </h3>
-                    <p className="text-sm text-[#57486B] leading-relaxed">
-                      Need sizing guidance or bulk household orders? Call{' '}
-                      {storeSettings.phones.join(' / ')} or message us on WhatsApp.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
+            {/* Section 3: Why Shop With Us, About Snippet, Testimonials, Blog Preview & FAQ */}
+            <HomeRichSections
+              onNavigate={handleNavigate}
+              onOpenBlogSlug={handleOpenBlogSlug}
+              storeSettings={storeSettings}
+            />
           </>
         )}
       </main>
@@ -886,8 +1244,10 @@ function StorefrontApp() {
 
       <ProductDetailModal
         product={selectedProduct}
-        onClose={() => setSelectedProduct(null)}
+        defaultAuthorName={user?.displayName || ''}
+        onClose={() => setSelectedProductId(null)}
         onAddToCart={handleAddToCart}
+        onSubmitReview={handleSubmitProductReview}
       />
 
       <CartDrawer
@@ -898,8 +1258,9 @@ function StorefrontApp() {
         onRemoveItem={handleRemoveItem}
         onClearCart={() => setCartItems([])}
         onOrderCreated={(order) =>
-          saveLocalOrderHistory(order, localUser?.email || user?.email || '')
+          saveLocalOrderHistory(order, user?.email || '')
         }
+        defaultCustomerName={user?.displayName || ''}
         storeSettings={storeSettings}
       />
     </div>

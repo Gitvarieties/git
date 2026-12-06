@@ -1,9 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -39,6 +46,7 @@ import {
   type OrderStatus,
   type Product,
   type ProductCategory,
+  type ProductReview,
   type SavedItem,
   type StoreSettings,
   type UserProfile,
@@ -47,6 +55,9 @@ import {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Fallback to default persistence if storage is restricted
+});
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -123,9 +134,155 @@ export function isVerifiedAdmin(user: User | null): boolean {
   );
 }
 
+export function formatFirebaseAuthError(
+  error: unknown,
+  mode: 'signin' | 'signup' | 'reset' | 'google' = 'signin'
+): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Please Sign In instead.';
+    case 'auth/user-not-found':
+      return mode === 'reset'
+        ? 'No account found with this email address.'
+        : 'Account not found with this email. Please Create Account.';
+    case 'auth/wrong-password':
+      return 'Incorrect password. Please try again or tap Forgot Password.';
+    case 'auth/invalid-credential':
+    case 'auth/invalid-login-credentials':
+      return 'Incorrect email or password. Double-check your details or create an account.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a moment or reset your password.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not yet enabled in Firebase Console (Authentication → Sign-in method → Email/Password).';
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in popup was closed before completing sign-in.';
+    case 'auth/network-request-failed':
+      return 'Network error. Please check your internet connection and try again.';
+    default:
+      if (error instanceof Error && error.message) {
+        return error.message;
+      }
+      return 'Authentication failed. Please try again.';
+  }
+}
+
+export async function signUpWithEmailPassword(input: {
+  name: string;
+  phone: string;
+  email: string;
+  password: string;
+}): Promise<User> {
+  const cleanName = input.name.trim().slice(0, 100);
+  const cleanPhone = input.phone.trim().slice(0, 24);
+  const normalizedEmail = input.email.trim().toLowerCase().slice(0, 150);
+
+  if (cleanName.length < 2) {
+    throw new Error('Please enter your Full Name.');
+  }
+  if (!normalizedEmail || !normalizedEmail.includes('@')) {
+    throw new Error('Please enter a valid Email Address.');
+  }
+  if (input.password.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+
+  try {
+    const credential = await createUserWithEmailAndPassword(
+      auth,
+      normalizedEmail,
+      input.password
+    );
+    await updateProfile(credential.user, { displayName: cleanName });
+    try {
+      await saveUserProfile({
+        uid: credential.user.uid,
+        name: cleanName,
+        phone: cleanPhone,
+        email: normalizedEmail,
+      });
+    } catch {
+      // Do not block sign-up completion if Firestore profile sync hits transient network error
+    }
+    return credential.user;
+  } catch (error) {
+    throw new Error(formatFirebaseAuthError(error, 'signup'));
+  }
+}
+
+export async function signInWithEmailPassword(
+  emailInput: string,
+  passwordInput: string
+): Promise<User> {
+  const normalizedEmail = emailInput.trim().toLowerCase().slice(0, 150);
+  if (!normalizedEmail || !normalizedEmail.includes('@')) {
+    throw new Error('Please enter a valid Email Address.');
+  }
+  if (!passwordInput) {
+    throw new Error('Please enter your password.');
+  }
+
+  try {
+    const credential = await signInWithEmailAndPassword(
+      auth,
+      normalizedEmail,
+      passwordInput
+    );
+    return credential.user;
+  } catch (error) {
+    throw new Error(formatFirebaseAuthError(error, 'signin'));
+  }
+}
+
+export async function sendPasswordReset(emailInput: string): Promise<void> {
+  const normalizedEmail = emailInput.trim().toLowerCase().slice(0, 150);
+  if (!normalizedEmail || !normalizedEmail.includes('@')) {
+    throw new Error('Please enter your Email Address first.');
+  }
+  try {
+    await sendPasswordResetEmail(auth, normalizedEmail);
+  } catch (error) {
+    throw new Error(formatFirebaseAuthError(error, 'reset'));
+  }
+}
+
+export async function sendVerificationToUser(user: User): Promise<void> {
+  await sendEmailVerification(user);
+}
+
+export async function signInWithGoogleAccount(): Promise<User> {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const firebaseUser = result.user;
+    try {
+      const snap = await getDoc(doc(db, 'users', firebaseUser.uid));
+      if (!snap.exists()) {
+        await saveUserProfile({
+          uid: firebaseUser.uid,
+          name: firebaseUser.displayName || 'Valued Customer',
+          phone: firebaseUser.phoneNumber || '',
+          email: (firebaseUser.email || '').trim().toLowerCase(),
+        });
+      }
+    } catch {
+      // Non-fatal if profile doc bootstrap fails
+    }
+    return firebaseUser;
+  } catch (error) {
+    throw new Error(formatFirebaseAuthError(error, 'google'));
+  }
+}
+
 export async function signInAdminWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+  return signInWithGoogleAccount();
 }
 
 export async function signOutAdmin(): Promise<void> {
@@ -214,6 +371,21 @@ function sanitizeProductInput(input: ProductInput): {
   };
 }
 
+function parseProductReviews(raw: unknown): ProductReview[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .slice(0, 50)
+    .map((item, idx) => ({
+      id: String(item.id ?? `rev-${idx}`),
+      author: String(item.author ?? 'Customer').slice(0, 80),
+      rating: Math.min(5, Math.max(1, Math.round(Number(item.rating ?? 5)))),
+      comment: String(item.comment ?? '').slice(0, 400),
+      createdAt: String(item.createdAt ?? new Date().toISOString()),
+    }))
+    .filter((rev) => rev.comment.trim().length > 0);
+}
+
 export async function fetchCatalogProducts(): Promise<Product[]> {
   const path = 'products';
   try {
@@ -237,6 +409,7 @@ export async function fetchCatalogProducts(): Promise<Product[]> {
         typeof data.sizes === 'string' && data.sizes.trim()
           ? data.sizes.trim()
           : undefined;
+      const reviews = parseProductReviews(data.reviews);
       return {
         id: docSnap.id,
         name: String(data.name ?? ''),
@@ -249,10 +422,45 @@ export async function fetchCatalogProducts(): Promise<Product[]> {
         imageUrl: String(data.imageUrl ?? ''),
         inStock: Boolean(data.inStock ?? true),
         featured: Boolean(data.featured ?? false),
+        reviews: reviews.length > 0 ? reviews : undefined,
       };
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function addProductReviewInStore(
+  productId: string,
+  reviewInput: { author: string; rating: number; comment: string },
+  existingReviews: ProductReview[] = []
+): Promise<ProductReview[]> {
+  const safeId = productId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const author = reviewInput.author.trim().slice(0, 80) || 'Verified Shopper';
+  const rating = Math.min(5, Math.max(1, Math.round(reviewInput.rating)));
+  const comment = reviewInput.comment.trim().slice(0, 400);
+  if (comment.length < 2) {
+    throw new Error('Please write a short review comment.');
+  }
+
+  const newReview: ProductReview = {
+    id: generateSafeId('rev'),
+    author,
+    rating,
+    comment,
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextReviews = [newReview, ...existingReviews].slice(0, 50);
+  const path = `products/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'products', safeId), {
+      reviews: nextReviews,
+      updatedAt: serverTimestamp(),
+    });
+    return nextReviews;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

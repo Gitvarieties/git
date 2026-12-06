@@ -6,7 +6,6 @@ import {
   LogOut,
   MapPin,
   Package,
-  Phone,
   ShoppingBag,
   Trash2,
   User as UserIcon,
@@ -16,19 +15,10 @@ import {
   fetchUserOrders,
   fetchUserProfile,
   saveUserProfile,
-  signInAdminWithGoogle,
   signOutAdmin,
 } from '../lib/firebase';
 import {
-  getLocalOrdersForEmail,
-  signInLocalAccount,
-  signOutLocalAccount,
-  signUpLocalAccount,
-  updateLocalAccountProfile,
-} from '../lib/localAuth';
-import {
   DEFAULT_STORE_SETTINGS,
-  type LocalAccount,
   type Order,
   type Product,
   type SavedItem,
@@ -40,11 +30,10 @@ import { WhatsAppIcon } from './SocialIcons';
 interface MePageProps {
   user: User | null;
   authReady: boolean;
-  localUser: LocalAccount | null;
-  onLocalUserChange: (account: LocalAccount | null) => void;
   isGuest: boolean;
-  onContinueAsGuest: () => void;
-  onExitGuest: () => void;
+  onNavigateToSignIn: () => void;
+  onNavigateToSignUp: () => void;
+  onLoggedOut: () => void;
   savedItems: SavedItem[];
   onRemoveSavedItem: (productId: string) => void;
   allProducts: Product[];
@@ -58,11 +47,10 @@ type MeTab = 'profile' | 'orders' | 'saved';
 export function MePage({
   user,
   authReady,
-  localUser,
-  onLocalUserChange,
   isGuest,
-  onContinueAsGuest,
-  onExitGuest,
+  onNavigateToSignIn,
+  onNavigateToSignUp,
+  onLoggedOut,
   savedItems,
   onRemoveSavedItem,
   allProducts,
@@ -70,13 +58,6 @@ export function MePage({
   onShopNow,
   storeSettings = DEFAULT_STORE_SETTINGS,
 }: MePageProps) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-
   const [activeTab, setActiveTab] = useState<MeTab>('profile');
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileName, setProfileName] = useState('');
@@ -87,63 +68,41 @@ export function MePage({
   const [orders, setOrders] = useState<Order[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
 
-  const isLoggedIn = Boolean(user || localUser);
-
   useEffect(() => {
-    if (user) {
-      let cancelled = false;
-      void (async () => {
-        try {
-          const p = await fetchUserProfile(user);
-          if (!cancelled) {
-            setProfile(p);
-            setProfileName(p.name);
-            setProfilePhone(p.phone);
-          }
-        } catch {
-          if (!cancelled) {
-            setProfile({
-              uid: user.uid,
-              name: user.displayName || 'Valued Customer',
-              phone: '',
-              email: user.email || '',
-            });
-            setProfileName(user.displayName || 'Valued Customer');
-            setProfilePhone('');
-          }
+    if (!user) {
+      setProfile(null);
+      setOrders([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const p = await fetchUserProfile(user);
+        if (!cancelled) {
+          setProfile(p);
+          setProfileName(p.name);
+          setProfilePhone(p.phone);
         }
-      })();
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    if (localUser) {
-      setProfile({
-        uid: 'local',
-        name: localUser.name,
-        phone: localUser.phone,
-        email: localUser.email,
-      });
-      setProfileName(localUser.name);
-      setProfilePhone(localUser.phone);
-      return;
-    }
-
-    setProfile(null);
-    setOrders([]);
-  }, [user, localUser]);
+      } catch {
+        if (!cancelled) {
+          setProfile({
+            uid: user.uid,
+            name: user.displayName || 'Valued Customer',
+            phone: '',
+            email: user.email || '',
+          });
+          setProfileName(user.displayName || 'Valued Customer');
+          setProfilePhone('');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   useEffect(() => {
-    if (!isLoggedIn || activeTab !== 'orders') return;
-
-    if (!user && localUser) {
-      setOrders(getLocalOrdersForEmail(localUser.email));
-      setOrdersLoading(false);
-      return;
-    }
-
-    if (!user) return;
+    if (!user || activeTab !== 'orders') return;
     let cancelled = false;
     setOrdersLoading(true);
     void (async () => {
@@ -159,93 +118,26 @@ export function MePage({
     return () => {
       cancelled = true;
     };
-  }, [isLoggedIn, user, localUser, activeTab]);
-
-  const handleSignUp = (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    try {
-      const account = signUpLocalAccount({ name, phone, email, password });
-      onLocalUserChange(account);
-      onExitGuest();
-      setPassword('');
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Unable to create account.'
-      );
-    }
-  };
-
-  const handleSignIn = () => {
-    setAuthError(null);
-    if (!email.trim() || !password) {
-      setAuthError('Account not found, please Sign Up');
-      return;
-    }
-    try {
-      const account = signInLocalAccount(email, password);
-      onLocalUserChange(account);
-      onExitGuest();
-      setPassword('');
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Account not found, please Sign Up'
-      );
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setAuthError(null);
-    setAuthLoading(true);
-    try {
-      await signInAdminWithGoogle();
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.'
-      );
-    } finally {
-      setAuthLoading(false);
-    }
-  };
+  }, [user, activeTab]);
 
   const handleLogOut = async () => {
-    signOutLocalAccount();
-    onLocalUserChange(null);
-    if (user) {
-      await signOutAdmin();
-    }
+    await signOutAdmin();
+    onLoggedOut();
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isLoggedIn) return;
+    if (!user) return;
     setProfileSaving(true);
     setProfileSavedMsg(false);
     try {
-      if (user) {
-        const updated = await saveUserProfile({
-          uid: user.uid,
-          name: profileName,
-          phone: profilePhone,
-          email: profile?.email || user.email || '',
-        });
-        setProfile(updated);
-      } else if (localUser) {
-        const updated = updateLocalAccountProfile({
-          email: localUser.email,
-          name: profileName,
-          phone: profilePhone,
-        });
-        if (updated) {
-          onLocalUserChange(updated);
-          setProfile({
-            uid: 'local',
-            name: updated.name,
-            phone: updated.phone,
-            email: updated.email,
-          });
-        }
-      }
+      const updated = await saveUserProfile({
+        uid: user.uid,
+        name: profileName,
+        phone: profilePhone,
+        email: profile?.email || user.email || '',
+      });
+      setProfile(updated);
       setProfileSavedMsg(true);
       window.setTimeout(() => setProfileSavedMsg(false), 2000);
     } finally {
@@ -271,7 +163,7 @@ export function MePage({
     }
   };
 
-  if (!authReady && !localUser) {
+  if (!authReady) {
     return (
       <section className="max-w-3xl mx-auto px-4 py-16 text-center text-sm text-[#57486B]">
         Loading your account...
@@ -279,191 +171,37 @@ export function MePage({
     );
   }
 
-  // NOT LOGGED IN & NOT IN GUEST MODE -> Local Sign In / Sign Up Screen
-  if (!isLoggedIn && !isGuest) {
+  // NOT LOGGED IN & NOT IN GUEST MODE -> Prompt Clean Entry to /signin or /signup
+  if (!user && !isGuest) {
     return (
-      <section className="max-w-md mx-auto px-4 py-10 sm:py-14">
-        <div className="bg-white border border-[#E8DFF0] rounded-2xl p-6 sm:p-8 shadow-sm">
-          <div className="text-center mb-6">
-            <div className="w-12 h-12 rounded-xl bg-[#F4EFF8] text-[#5B21B6] flex items-center justify-center mx-auto mb-3">
-              <UserIcon className="w-5 h-5" />
-            </div>
-            <p className="text-xs uppercase tracking-[0.18em] text-[#9A6E15] font-semibold mb-1">
-              {storeSettings.brandName}
-            </p>
+      <section className="max-w-md mx-auto px-4 py-14">
+        <div className="bg-white border border-[#E8DFF0] rounded-2xl p-6 sm:p-8 text-center shadow-sm space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-[#F4EFF8] text-[#5B21B6] flex items-center justify-center mx-auto">
+            <UserIcon className="w-5 h-5" />
+          </div>
+          <div>
             <h1 className="font-display text-2xl font-semibold text-[#1E122B]">
-              Sign In or Create Account
+              My Account
             </h1>
             <p className="text-sm text-[#57486B] mt-1">
-              Manage your profile, orders, and saved items.
+              Sign in or create an account to view your orders, wishlist, and profile on any device.
             </p>
           </div>
-
-          {authError && (
-            <div
-              role="alert"
-              className="mb-4 p-3 rounded-lg bg-[#FDF2F4] border border-[#F5C2C7] text-xs text-[#842029]"
-            >
-              {authError}
-            </div>
-          )}
-
-          <form onSubmit={handleSignUp} className="space-y-3.5">
-            <div>
-              <label
-                htmlFor="me-name"
-                className="block text-xs font-semibold text-[#1E122B] mb-1"
-              >
-                Full Name (for Sign Up)
-              </label>
-              <input
-                id="me-name"
-                type="text"
-                maxLength={100}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Folake Adeyemi"
-                className="w-full h-11 px-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="me-phone"
-                className="block text-xs font-semibold text-[#1E122B] mb-1"
-              >
-                Phone Number (for Sign Up)
-              </label>
-              <input
-                id="me-phone"
-                type="tel"
-                maxLength={24}
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="e.g. 09164030736"
-                className="w-full h-11 px-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="me-email"
-                className="block text-xs font-semibold text-[#1E122B] mb-1"
-              >
-                Email Address *
-              </label>
-              <input
-                id="me-email"
-                type="email"
-                required
-                maxLength={150}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full h-11 px-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="me-password"
-                className="block text-xs font-semibold text-[#1E122B] mb-1"
-              >
-                Password *
-              </label>
-              <input
-                id="me-password"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="w-full h-11 px-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="h-11 px-4 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 transition-colors cursor-pointer"
-              >
-                Sign Up
-              </button>
-
-              <button
-                type="button"
-                disabled={authLoading}
-                onClick={handleSignIn}
-                className="h-11 px-4 border border-[#5B21B6] text-[#5B21B6] bg-white text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] disabled:opacity-60 transition-colors cursor-pointer"
-              >
-                Sign In
-              </button>
-            </div>
-          </form>
-
-          <div className="my-5 flex items-center gap-3 text-xs text-[#7A6B8D]">
-            <div className="h-px flex-1 bg-[#E8DFF0]" />
-            <span>or</span>
-            <div className="h-px flex-1 bg-[#E8DFF0]" />
-          </div>
-
-          <div className="space-y-2.5">
+          <div className="flex flex-col gap-2.5 pt-2">
             <button
               type="button"
-              disabled={authLoading}
-              onClick={() => void handleGoogleSignIn()}
-              className="w-full h-11 px-4 border border-[#D4C3E8] bg-[#FAF8FB] text-[#1E122B] text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] transition-colors cursor-pointer"
+              onClick={onNavigateToSignIn}
+              className="w-full h-11 px-4 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] transition-colors cursor-pointer"
             >
-              Continue with Google
+              Sign In
             </button>
-
             <button
               type="button"
-              onClick={onContinueAsGuest}
-              className="w-full h-10 px-4 text-[#57486B] hover:text-[#1E122B] text-sm font-medium rounded-lg hover:bg-[#FAF8FB] transition-colors cursor-pointer"
+              onClick={onNavigateToSignUp}
+              className="w-full h-11 px-4 border border-[#5B21B6] text-[#5B21B6] bg-white text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] transition-colors cursor-pointer"
             >
-              Continue as Guest
+              Create Account
             </button>
-          </div>
-
-          {/* Store Contact Info */}
-          <div className="mt-6 pt-5 border-t border-[#E8DFF0] space-y-2 text-xs text-[#57486B]">
-            <p className="font-semibold text-[#1E122B] uppercase tracking-wider">
-              Store Contact &amp; Support
-            </p>
-            <p className="flex items-center gap-1.5">
-              <Phone className="w-3.5 h-3.5 text-[#5B21B6] shrink-0" />
-              <span>
-                Call:{' '}
-                {storeSettings.phones.map((phone, i) => (
-                  <React.Fragment key={`${phone}-${i}`}>
-                    {i > 0 && ' / '}
-                    <a
-                      href={`tel:${phone}`}
-                      className="font-semibold text-[#1E122B] underline"
-                    >
-                      {phone}
-                    </a>
-                  </React.Fragment>
-                ))}
-              </span>
-            </p>
-            <p>
-              <a
-                href={storeSettings.whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-[#15803D] font-semibold hover:underline"
-              >
-                <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>WhatsApp: {storeSettings.whatsappNumberDisplay}</span>
-              </a>
-            </p>
-            <p className="flex items-start gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-[#9A6E15] shrink-0 mt-0.5" />
-              <span>{storeSettings.address}</span>
-            </p>
           </div>
         </div>
       </section>
@@ -471,7 +209,7 @@ export function MePage({
   }
 
   // GUEST MODE VIEW
-  if (!isLoggedIn && isGuest) {
+  if (!user && isGuest) {
     return (
       <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
         <div className="bg-white border border-[#E8DFF0] rounded-2xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
@@ -483,16 +221,25 @@ export function MePage({
               Welcome, Guest
             </h1>
             <p className="text-sm text-[#57486B] mt-1">
-              Sign in or create an account anytime to save your profile and view your orders.
+              Sign in or create an account anytime to save your profile and view orders across devices.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onExitGuest}
-            className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            Sign In / Sign Up
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onNavigateToSignIn}
+              className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={onNavigateToSignUp}
+              className="h-10 px-4 border border-[#5B21B6] text-[#5B21B6] bg-white text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Create Account
+            </button>
+          </div>
         </div>
 
         <div className="bg-white border border-[#E8DFF0] rounded-2xl p-6 sm:p-8">
@@ -563,8 +310,8 @@ export function MePage({
   }
 
   const displayName =
-    profile?.name || localUser?.name || user?.displayName || 'Valued Customer';
-  const displayEmail = profile?.email || localUser?.email || user?.email || '';
+    profile?.name || user?.displayName || 'Valued Customer';
+  const displayEmail = profile?.email || user?.email || '';
 
   // LOGGED-IN USER VIEW -> Welcome [Name], Profile, My Orders, Wishlist, Log Out
   return (
@@ -726,7 +473,7 @@ export function MePage({
                   No orders yet
                 </h2>
                 <p className="text-sm text-[#57486B] mb-5">
-                  Orders you place while signed in will appear here.
+                  Orders you place while signed in will appear here on any device.
                 </p>
                 <button
                   type="button"
@@ -870,14 +617,14 @@ export function MePage({
           </p>
           <p className="text-[#1E122B] font-medium">
             Call No:{' '}
-            {storeSettings.phones.map((phone, i) => (
-              <React.Fragment key={`${phone}-${i}`}>
+            {storeSettings.phones.map((phoneNum, i) => (
+              <React.Fragment key={`${phoneNum}-${i}`}>
                 {i > 0 && ' / '}
                 <a
-                  href={`tel:${phone}`}
+                  href={`tel:${phoneNum}`}
                   className="text-[#5B21B6] font-semibold hover:underline tabular-nums"
                 >
-                  {phone}
+                  {phoneNum}
                 </a>
               </React.Fragment>
             ))}

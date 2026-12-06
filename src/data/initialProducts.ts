@@ -70,7 +70,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     category: 'Household Essentials',
     priceNgn: 18500,
     description:
-      'Durable double-wall insulated flask paired with soft absorbent cotton towels and ceramic airtight kitchen canisters for everyday home organization.',
+      'Keep drinks hot or cold all day with this durable double-wall stainless steel vacuum flask. The bundle includes soft absorbent cotton bath towels and airtight ceramic kitchen canisters. Built for busy Nigerian households seeking practical value and clean organization.',
     imageUrl: '/src/assets/images/cat_household_essentials_1796466399253.jpg',
     inStock: true,
     featured: true,
@@ -84,7 +84,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     sizes: 'EU 37–43 (Shoes) · Medium/Large (Bags)',
     priceNgn: 38500,
     description:
-      'Chic deep plum and blush structured top-handle handbags paired with crisp athletic sneakers and metallic gold block heels for work, outings, and weekend wear.',
+      'Step out in confidence with deep plum and blush structured top-handle handbags built with sturdy zippers and roomy compartments. Each curated set pairs effortlessly with crisp athletic sneakers or metallic gold block heels. Ideal for office wear, weekend brunches, and special outings across Nigeria.',
     imageUrl: '/src/assets/images/fashion_bags_shoes_1796467350115.jpg',
     inStock: true,
     featured: true,
@@ -98,7 +98,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     sizes: 'S, M, L, XL, XXL',
     priceNgn: 26000,
     description:
-      'Breathable 100% combed cotton crew-neck T-shirts in plum, crisp white, and navy, styled alongside slim-fit blue denim jeans and smart casual outerwear.',
+      'Stay comfortable in warm weather with breathable 100% combed cotton crew-neck T-shirts in plum, crisp white, and deep navy. Styled alongside slim-fit stretch denim jeans and smart casual outerwear for effortless layering. Wash-resistant fabric retains its color and clean collar fit over time.',
     imageUrl: '/src/assets/images/fashion_clothes_tees_1796467350819.jpg',
     inStock: true,
     featured: true,
@@ -112,7 +112,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     sizes: 'UK 8, 10, 12, 14, 16, 18',
     priceNgn: 54000,
     description:
-      'Flowing pleated plum chiffon evening gown with draped champagne bodice, designed for dinners, celebrations, and special occasions.',
+      'Make a memorable entrance in this flowing pleated plum chiffon evening gown with an elegant draped champagne bodice. Lightweight lined chiffon drapes gracefully while keeping you cool through long receptions and dinners. Pair with metallic heels for a polished, ready-to-celebrate silhouette.',
     imageUrl: '/src/assets/images/fashion_gowns_heels_1796467350202.jpg',
     inStock: true,
     featured: true,
@@ -126,8 +126,22 @@ export const INITIAL_PRODUCTS: Product[] = [
     sizes: 'One Size Clutch · EU 38–42 Heels',
     priceNgn: 24500,
     description:
-      'Plush royal purple velvet handbag clutch with polished gold chain strap, paired with champagne pearl accessories and printed silk scarf for outings.',
+      'Carry your essentials cleanly in a plush royal purple velvet handbag clutch accented with a polished gold chain strap. Complete the look with matching champagne pearl accessories and a silky printed neck scarf. Designed to elevate evening outfits, church wear, and weekend events.',
     imageUrl: '/src/assets/images/product_boutique_accessories_1796461325272.jpg',
+    inStock: true,
+    featured: true,
+    isStarterPlaceholder: true,
+  },
+  {
+    id: 'starter-fashion-everyday-tote-wear',
+    name: 'Classic Everyday Tote Handbag & Weekend Boutique Edit',
+    category: 'Fashion - Bags, Clothes, Shoes and More',
+    subCategory: 'Bags, Shoes & Clothes',
+    sizes: 'Medium Tote · UK 8–16 · EU 38–43',
+    priceNgn: 31500,
+    description:
+      'Refresh your daily wardrobe with a versatile boutique handbag paired with breathable smart-casual separates and comfortable footwear. Neat stitching, reinforced handles, and easy-match neutral tones make every piece dependable for workdays and travel. Delivered securely nationwide from our Lagos store.',
+    imageUrl: '/src/assets/images/hero_variety_fashion_1796467349582.jpg',
     inStock: true,
     featured: true,
     isStarterPlaceholder: true,
@@ -142,7 +156,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     priceNgn: 28500,
     oldPriceNgn: 34000,
     description:
-      'Tailored Ankara Styles featuring fit-and-flare Ankara Gowns and structured Ankara Two-Piece peplum trouser sets sewn with vibrant authentic wax prints.',
+      'Explore tailored Ankara Styles featuring structured Ankara Gowns and smart Ankara Two-Piece peplum trouser sets. Crafted from vibrant 100% cotton wax prints with neat overlocked seams and flattering waistlines. Breathable and colorfast for church services, Fridays, and family gatherings.',
     imageUrl: '/src/assets/images/native_ankara_styles_1796470208599.jpg',
     inStock: true,
     featured: false,
@@ -157,7 +171,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     priceNgn: 65000,
     oldPriceNgn: 75000,
     description:
-      'Authentic handwoven royal purple and champagne-gold Aso-Oke Gowns, Aso-Oke Wrappers (Iro & Buba), and sculpted matching Auto-Gele for weddings and celebrations.',
+      'Celebrate Nigerian heritage in authentic handwoven royal purple and champagne-gold Aso-Oke Gowns and Wrapper sets. Each ensemble includes a pre-pleated matching Auto-Gele for effortless five-minute tying without stress. Ideal for traditional weddings, chieftaincy events, and milestone receptions.',
     imageUrl: '/src/assets/images/native_asooke_outfit_1796470209156.jpg',
     inStock: true,
     featured: false,
@@ -172,7 +186,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     priceNgn: 72000,
     oldPriceNgn: 85000,
     description:
-      'Luxury tailored Cord Lace Gowns with subtle beadwork alongside classic champagne Lace Blouse & Wrapper sets crafted with breathable inner lining.',
+      'Turn heads at owambe celebrations in finely tailored Cord and French Lace Gowns or classic Lace Blouse and Wrapper sets. Detailed with subtle hand-placed beadwork and soft breathable inner cotton lining for all-day comfort. Delivered folded in protective garment packaging.',
     imageUrl: '/src/assets/images/native_lace_gown_1796470211390.jpg',
     inStock: true,
     featured: false,
@@ -187,7 +201,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     priceNgn: 38000,
     oldPriceNgn: 45000,
     description:
-      'Crisply tailored Men Senator two-piece tunic & trousers and Women Senator pant suits in rich plum cashmere suiting with fine geometric neckline embroidery.',
+      'Look sharp in crisply tailored Men Senator two-piece tunics and Women Senator pant suits made from rich plum cashmere suiting. Fine geometric neckline embroidery and structured collars keep the silhouette neat from morning to night. Great for corporate Fridays, ceremonies, and gifting.',
     imageUrl: '/src/assets/images/native_senator_wear_1796470210750.jpg',
     inStock: true,
     featured: false,
@@ -202,7 +216,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     priceNgn: 85000,
     oldPriceNgn: 98000,
     description:
-      'Majestic three-piece Men Agbada with matching Fila cap and metallic gold chest embroidery, paired with flowing royal Grand Boubou gowns for standout occasions.',
+      'Command the room in this majestic three-piece Men Agbada set complete with inner tunic, tailored trousers, and matching Fila cap. Features rich metallic gold chest embroidery alongside flowing Grand Boubou gowns for standout celebrations. Heavyweight polished cotton drapes smoothly without creasing easily.',
     imageUrl: '/src/assets/images/native_agbada_boubou_1796470211041.jpg',
     inStock: true,
     featured: false,
@@ -217,7 +231,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     priceNgn: 42000,
     oldPriceNgn: 49000,
     description:
-      'Classic Nigerian Kaftan, Men Buba & Sokoto with bronze chest embroidery, and emerald-gold silk brocade Yoruba Iro & Buba tailored for comfort and heritage style.',
+      'Embrace timeless comfort in classic Nigerian Kaftan, Men Buba & Sokoto with bronze chest embroidery, and emerald-gold brocade Iro & Buba. Generous breathable tailoring makes every movement easy for naming ceremonies, religious festivities, and weekend visits. Carefully inspected before dispatch from Lagos.',
     imageUrl: '/src/assets/images/native_kaftan_irobuba_1796470210664.jpg',
     inStock: true,
     featured: false,
@@ -231,7 +245,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     sizes: 'S, M, L, XL, XXL',
     priceNgn: 55000,
     description:
-      'Curated Other Nigerian Native Wears featuring royal purple gold-embroidered boubou dresses, Aso-Oke Auto-Gele pairings, and classic weekend native tunics.',
+      'Discover curated Nigerian Native Wears featuring royal purple gold-embroidered boubou dresses, Aso-Oke Auto-Gele pairings, and relaxed weekend native tunics. Each piece blends traditional craftsmanship with modern comfort and crisp finishing. Ready to ship across all 36 states and FCT Abuja.',
     imageUrl: '/src/assets/images/product_senator_gown_1796461324959.jpg',
     inStock: true,
     featured: false,
@@ -244,7 +258,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     category: 'Food Items',
     priceNgn: 34000,
     description:
-      'Clean stone-free Nigerian parboiled rice paired with pure cholesterol-free groundnut cooking oil, palm oil, and select pantry beans for family meals.',
+      'Cook delicious family meals with clean, stone-free Nigerian parboiled rice that cooks fluffy without sticking. Paired with pure cholesterol-free groundnut cooking oil, rich red palm oil, and well-picked pantry beans. Hygienically sealed and packed for safe delivery straight to your doorstep.',
     imageUrl: '/src/assets/images/cat_food_items_1796466400264.jpg',
     inStock: true,
     featured: true,
@@ -256,7 +270,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     category: 'Grocery',
     priceNgn: 21500,
     description:
-      'Stock up at affordable prices with creamy milk tins, instant noodles, rich tomato paste, granulated sugar, tea, coffee, and daily cooking seasonings.',
+      'Save time and money on weekly market runs with our complete pantry provisions pack. Includes creamy milk tins, instant chicken noodles, thick tomato paste, granulated sugar, tea bags, and everyday cooking seasonings. Freshly stocked with long expiry dates for families, hostels, and offices.',
     imageUrl: '/src/assets/images/cat_grocery_items_1796466399538.jpg',
     inStock: true,
     featured: true,
@@ -268,10 +282,10 @@ export const INITIAL_PRODUCTS: Product[] = [
     category: 'Toiletries',
     priceNgn: 14800,
     description:
-      'Complete personal care bundle featuring gentle moisturizing body wash, nourishing body lotion, fragrant bath soaps, and daily oral & tissue essentials.',
+      'Stay fresh all day with gentle moisturizing body wash, non-greasy cocoa-enriched body lotion, and fragrant family bath soaps. Rounded out with toothpaste and soft tissue rolls so your bathroom stays well stocked. Mild formulas suit everyday use in warm Nigerian weather.',
     imageUrl: '/src/assets/images/cat_toiletries_care_1796466401123.jpg',
     inStock: true,
-    featured: false,
+    featured: true,
     isStarterPlaceholder: true,
   },
   {
@@ -280,10 +294,10 @@ export const INITIAL_PRODUCTS: Product[] = [
     category: 'And Much More',
     priceNgn: 32000,
     description:
-      'Thoughtfully curated variety hamper with insulated lunch bag, scented glass candle, classic timepiece gift box, and festive treats ready for gifting.',
+      'Send a thoughtful surprise with our Deluxe Purple Ribbon Gift Hamper packed with an insulated lunch tote, scented glass candle, classic timepiece box, and treats. Presented in sturdy gift wrapping ready for birthdays, housewarmings, Appreciation Day, and corporate gifting. Fast dispatch available across Nigeria.',
     imageUrl: '/src/assets/images/cat_variety_more_1796466400895.jpg',
     inStock: true,
-    featured: false,
+    featured: true,
     isStarterPlaceholder: true,
   },
 ];

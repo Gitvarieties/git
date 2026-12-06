@@ -2,10 +2,23 @@ import React from 'react';
 import { Menu, Search, ShoppingBag, X } from 'lucide-react';
 import { STORE_CONTACT } from '../types';
 
-export type ActivePage = 'home' | 'contact' | 'admin' | 'me';
+export type ActivePage =
+  | 'home'
+  | 'contact'
+  | 'admin'
+  | 'me'
+  | 'signin'
+  | 'signup'
+  | 'about'
+  | 'blog'
+  | 'privacy'
+  | 'cookies'
+  | 'terms'
+  | 'shipping';
 
 interface HeaderProps {
   activePage: ActivePage;
+  activeSection?: 'home' | 'shop';
   onNavigate: (page: ActivePage, sectionId?: string) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
@@ -16,6 +29,7 @@ interface HeaderProps {
 
 export function Header({
   activePage,
+  activeSection = 'home',
   onNavigate,
   searchQuery,
   onSearchChange,
@@ -30,14 +44,17 @@ export function Header({
     onNavigate(page, sectionId);
   };
 
+  const isAccountActive =
+    activePage === 'me' || activePage === 'signin' || activePage === 'signup';
+
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E8DFF0]">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2.5 sm:gap-6">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2.5 sm:gap-4">
         {/* Zone 1: Logo + Brand Name */}
         <button
           type="button"
           onClick={() => handleLinkClick('home')}
-          className="flex items-center gap-2 text-left cursor-pointer shrink-0 max-w-[46vw] sm:max-w-none focus-visible:outline-2 focus-visible:outline-[#5B21B6] rounded-md"
+          className="flex items-center gap-2 text-left cursor-pointer shrink-0 max-w-[44vw] sm:max-w-[240px] lg:max-w-none focus-visible:outline-2 focus-visible:outline-[#5B21B6] rounded-md"
         >
           <img
             src={STORE_CONTACT.logoPath}
@@ -45,13 +62,13 @@ export function Header({
             referrerPolicy="no-referrer"
             className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg object-contain bg-white border border-[#E8DFF0] p-0.5 shrink-0"
           />
-          <span className="font-display text-xs sm:text-base lg:text-lg font-bold tracking-tight text-[#1E122B] truncate whitespace-nowrap">
+          <span className="font-display text-xs sm:text-sm lg:text-base font-bold tracking-tight text-[#1E122B] truncate whitespace-nowrap">
             {brandName}
           </span>
         </button>
 
-        {/* Zone 2: Search Bar + Clean Single-line Public Nav Links */}
-        <div className="flex-1 max-w-lg flex items-center gap-5 min-w-0">
+        {/* Zone 2: Search Bar + Clear Public Nav Links */}
+        <div className="flex-1 max-w-2xl flex items-center gap-4 min-w-0">
           <div className="relative flex-1 min-w-0">
             <Search
               className="w-4 h-4 text-[#6B5B7E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -74,34 +91,73 @@ export function Header({
 
           <nav
             aria-label="Primary Navigation"
-            className="hidden lg:flex items-center gap-5 text-sm font-medium text-[#4A3B5C]"
+            className="hidden lg:flex items-center gap-4 text-sm font-medium text-[#4A3B5C]"
           >
             <button
               type="button"
-              onClick={() => handleLinkClick('home', 'catalog')}
+              onClick={() => handleLinkClick('home')}
               className={`whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5B21B6] transition-colors ${
-                activePage === 'home' ? 'text-[#5B21B6] underline underline-offset-4' : ''
+                activePage === 'home' && activeSection === 'home'
+                  ? 'text-[#5B21B6] underline underline-offset-4'
+                  : ''
+              }`}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLinkClick('home', 'products-grid')}
+              className={`whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5B21B6] transition-colors ${
+                activePage === 'home' && activeSection === 'shop'
+                  ? 'text-[#5B21B6] underline underline-offset-4'
+                  : ''
               }`}
             >
               Shop
             </button>
             <button
               type="button"
-              onClick={() => handleLinkClick('contact')}
+              onClick={() => handleLinkClick('about')}
               className={`whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5B21B6] transition-colors ${
-                activePage === 'contact' ? 'text-[#5B21B6] underline underline-offset-4' : ''
+                activePage === 'about'
+                  ? 'text-[#5B21B6] underline underline-offset-4'
+                  : ''
               }`}
             >
-              Contact Us
+              About
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLinkClick('blog')}
+              className={`whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5B21B6] transition-colors ${
+                activePage === 'blog'
+                  ? 'text-[#5B21B6] underline underline-offset-4'
+                  : ''
+              }`}
+            >
+              Blog
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLinkClick('contact')}
+              className={`whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5B21B6] transition-colors ${
+                activePage === 'contact'
+                  ? 'text-[#5B21B6] underline underline-offset-4'
+                  : ''
+              }`}
+            >
+              Contact
             </button>
             <button
               type="button"
               onClick={() => handleLinkClick('me')}
               className={`whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5B21B6] transition-colors ${
-                activePage === 'me' ? 'text-[#5B21B6] underline underline-offset-4' : ''
+                isAccountActive
+                  ? 'text-[#5B21B6] underline underline-offset-4'
+                  : ''
               }`}
             >
-              Me
+              Account
             </button>
           </nav>
         </div>
@@ -135,34 +191,65 @@ export function Header({
       {mobileMenuOpen && (
         <nav
           aria-label="Mobile Navigation"
-          className="lg:hidden border-t border-[#E8DFF0] bg-white px-4 py-3 flex items-center justify-around gap-4 text-sm font-medium text-[#1E122B]"
+          className="lg:hidden border-t border-[#E8DFF0] bg-white px-4 py-3 grid grid-cols-3 gap-2 text-xs sm:text-sm font-medium text-[#1E122B]"
         >
           <button
             type="button"
-            onClick={() => handleLinkClick('home', 'catalog')}
-            className={`py-2 px-3 rounded-md whitespace-nowrap ${
-              activePage === 'home' ? 'text-[#5B21B6] bg-[#F4EFF8]' : ''
+            onClick={() => handleLinkClick('home')}
+            className={`py-2 px-2 rounded-md text-center whitespace-nowrap ${
+              activePage === 'home' && activeSection === 'home'
+                ? 'text-[#5B21B6] bg-[#F4EFF8]'
+                : ''
+            }`}
+          >
+            Home
+          </button>
+          <button
+            type="button"
+            onClick={() => handleLinkClick('home', 'products-grid')}
+            className={`py-2 px-2 rounded-md text-center whitespace-nowrap ${
+              activePage === 'home' && activeSection === 'shop'
+                ? 'text-[#5B21B6] bg-[#F4EFF8]'
+                : ''
             }`}
           >
             Shop
           </button>
           <button
             type="button"
+            onClick={() => handleLinkClick('about')}
+            className={`py-2 px-2 rounded-md text-center whitespace-nowrap ${
+              activePage === 'about' ? 'text-[#5B21B6] bg-[#F4EFF8]' : ''
+            }`}
+          >
+            About
+          </button>
+          <button
+            type="button"
+            onClick={() => handleLinkClick('blog')}
+            className={`py-2 px-2 rounded-md text-center whitespace-nowrap ${
+              activePage === 'blog' ? 'text-[#5B21B6] bg-[#F4EFF8]' : ''
+            }`}
+          >
+            Blog
+          </button>
+          <button
+            type="button"
             onClick={() => handleLinkClick('contact')}
-            className={`py-2 px-3 rounded-md whitespace-nowrap ${
+            className={`py-2 px-2 rounded-md text-center whitespace-nowrap ${
               activePage === 'contact' ? 'text-[#5B21B6] bg-[#F4EFF8]' : ''
             }`}
           >
-            Contact Us
+            Contact
           </button>
           <button
             type="button"
             onClick={() => handleLinkClick('me')}
-            className={`py-2 px-3 rounded-md whitespace-nowrap ${
-              activePage === 'me' ? 'text-[#5B21B6] bg-[#F4EFF8]' : ''
+            className={`py-2 px-2 rounded-md text-center whitespace-nowrap ${
+              isAccountActive ? 'text-[#5B21B6] bg-[#F4EFF8]' : ''
             }`}
           >
-            Me
+            Account
           </button>
         </nav>
       )}

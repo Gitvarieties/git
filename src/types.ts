@@ -101,6 +101,14 @@ export const DEFAULT_CATEGORY_SHOWCASE: CategoryShowcaseItem[] = [
 
 export const CATEGORY_SHOWCASE = DEFAULT_CATEGORY_SHOWCASE;
 
+export interface ProductReview {
+  id: string;
+  author: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -114,6 +122,7 @@ export interface Product {
   inStock: boolean;
   featured: boolean;
   isStarterPlaceholder?: boolean;
+  reviews?: ProductReview[];
 }
 
 export interface CartItem {

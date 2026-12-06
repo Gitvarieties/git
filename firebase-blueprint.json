@@ -57,6 +57,10 @@
           "type": "boolean",
           "description": "Whether to highlight in featured collection"
         },
+        "reviews": {
+          "type": "array",
+          "description": "Up to 50 customer star ratings and review comments"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

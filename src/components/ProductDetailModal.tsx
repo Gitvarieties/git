@@ -1,22 +1,79 @@
-import React, { useState } from 'react';
-import { ShoppingBag, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ShoppingBag, Sparkles, Star, X } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
 import { type Product } from '../types';
 
 interface ProductDetailModalProps {
   product: Product | null;
+  defaultAuthorName?: string;
   onClose: () => void;
   onAddToCart: (product: Product) => void;
+  onSubmitReview: (
+    product: Product,
+    review: { author: string; rating: number; comment: string }
+  ) => Promise<void>;
 }
 
 export function ProductDetailModal({
   product,
+  defaultAuthorName = '',
   onClose,
   onAddToCart,
+  onSubmitReview,
 }: ProductDetailModalProps) {
   const [imgError, setImgError] = useState(false);
+  const [rating, setRating] = useState(5);
+  const [hoverRating, setHoverRating] = useState(0);
+  const [author, setAuthor] = useState(defaultAuthorName);
+  const [comment, setComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewSuccess, setReviewSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    setImgError(false);
+    setRating(5);
+    setHoverRating(0);
+    setAuthor(defaultAuthorName);
+    setComment('');
+    setReviewError(null);
+    setReviewSuccess(null);
+  }, [product?.id, defaultAuthorName]);
 
   if (!product) return null;
+
+  const reviews = product.reviews ?? [];
+  const averageRating =
+    reviews.length > 0
+      ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
+      : 0;
+
+  const handleReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReviewError(null);
+    setReviewSuccess(null);
+    if (comment.trim().length < 2) {
+      setReviewError('Please write a short review comment.');
+      return;
+    }
+    setSubmittingReview(true);
+    try {
+      await onSubmitReview(product, {
+        author: author.trim() || 'Verified Shopper',
+        rating,
+        comment: comment.trim(),
+      });
+      setComment('');
+      setRating(5);
+      setReviewSuccess('Thank you! Your review has been added.');
+    } catch (err) {
+      setReviewError(
+        err instanceof Error ? err.message : 'Could not save your review.'
+      );
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
 
   return (
     <div
@@ -25,96 +82,290 @@ export function ProductDetailModal({
       aria-modal="true"
       aria-labelledby="pdp-title"
     >
-      <div className="relative w-full max-w-3xl bg-white border border-[#E8DFF0] rounded-2xl shadow-xl overflow-hidden grid grid-cols-1 md:grid-cols-2">
+      <div className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-white border border-[#E8DFF0] rounded-2xl shadow-xl">
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-3.5 right-3.5 z-10 w-10 h-10 rounded-full bg-white/95 border border-[#E8DFF0] text-[#1E122B] hover:bg-[#F4EFF8] inline-flex items-center justify-center cursor-pointer"
+          className="sticky top-3.5 float-right mr-3.5 mt-3.5 z-10 w-10 h-10 rounded-full bg-white/95 border border-[#E8DFF0] text-[#1E122B] hover:bg-[#F4EFF8] inline-flex items-center justify-center cursor-pointer shadow-xs"
           aria-label="Close product details"
         >
           <X className="w-4 h-4" />
         </button>
 
-        {/* Left: Product Image */}
-        <div className="aspect-[4/3] md:aspect-auto md:h-full bg-[#F4EFF8]">
-          {!imgError && product.imageUrl ? (
-            <img
-              src={product.imageUrl}
-              alt={product.name}
-              referrerPolicy="no-referrer"
-              onError={() => setImgError(true)}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <div className="w-full h-full min-h-[260px] flex flex-col items-center justify-center p-8 text-center">
-              <Sparkles className="w-8 h-8 text-[#9A6E15] mb-2" aria-hidden="true" />
-              <span className="font-display text-base font-semibold text-[#1E122B]">
-                {product.name}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Right: Contiguous Purchase Module */}
-        <div className="p-6 sm:p-8 flex flex-col">
-          <div className="flex flex-wrap items-center gap-2 text-xs uppercase tracking-wider text-[#6B5B7E] mb-2">
-            <span>
-              {product.subCategory
-                ? `${product.category} · ${product.subCategory}`
-                : product.category}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className={product.inStock ? 'text-[#7C560A] font-medium' : 'text-[#8B1E3F] font-medium'}>
-              {product.inStock ? 'In Stock' : 'Out of Stock'}
-            </span>
-          </div>
-
-          <h2
-            id="pdp-title"
-            className="font-display text-2xl font-semibold text-[#1E122B] leading-snug mb-3"
-          >
-            {product.name}
-          </h2>
-
-          <div className="flex items-baseline gap-3 mb-4">
-            <p className="text-2xl font-bold text-[#5B21B6] tabular-nums">
-              {formatNaira(product.priceNgn)}
-            </p>
-            {product.oldPriceNgn && product.oldPriceNgn > product.priceNgn && (
-              <p className="text-base text-[#7A6B8D] line-through tabular-nums">
-                {formatNaira(product.oldPriceNgn)}
-              </p>
+        <div className="grid grid-cols-1 md:grid-cols-2">
+          {/* Left: Product Image */}
+          <div className="aspect-[4/3] md:aspect-auto md:min-h-[340px] bg-[#F4EFF8]">
+            {!imgError && product.imageUrl ? (
+              <img
+                src={product.imageUrl}
+                alt={product.name}
+                referrerPolicy="no-referrer"
+                onError={() => setImgError(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full min-h-[260px] flex flex-col items-center justify-center p-8 text-center">
+                <Sparkles className="w-8 h-8 text-[#9A6E15] mb-2" aria-hidden="true" />
+                <span className="font-display text-base font-semibold text-[#1E122B]">
+                  {product.name}
+                </span>
+              </div>
             )}
           </div>
 
-          {product.sizes && (
-            <div className="mb-3 px-3 py-2 rounded-lg bg-[#F4EFF8] border border-[#E2D6EE] text-xs font-medium text-[#4C1D95]">
-              Available Sizes: <span className="text-[#1E122B]">{product.sizes}</span>
+          {/* Right: Contiguous Purchase Module */}
+          <div className="p-6 sm:p-8 flex flex-col">
+            <div className="flex flex-wrap items-center gap-2 text-xs uppercase tracking-wider text-[#6B5B7E] mb-2">
+              <span>
+                {product.subCategory
+                  ? `${product.category} · ${product.subCategory}`
+                  : product.category}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={
+                  product.inStock
+                    ? 'text-[#7C560A] font-medium'
+                    : 'text-[#8B1E3F] font-medium'
+                }
+              >
+                {product.inStock ? 'In Stock' : 'Out of Stock'}
+              </span>
             </div>
-          )}
 
-          <p className="text-sm text-[#57486B] leading-relaxed mb-6">
-            {product.description}
-          </p>
+            <h2
+              id="pdp-title"
+              className="font-display text-2xl font-semibold text-[#1E122B] leading-snug mb-2"
+            >
+              {product.name}
+            </h2>
 
-          <div className="mt-auto space-y-3 pt-4 border-t border-[#E8DFF0]">
-            <p className="text-xs text-[#6B5B7E]">
-              Nationwide delivery available across Lagos, Ogun, Oyo, Abuja, Port Harcourt, and all Nigerian states.
+            {reviews.length > 0 && (
+              <div className="flex items-center gap-1.5 mb-3 text-xs text-[#57486B]">
+                <div className="flex items-center gap-0.5" aria-hidden="true">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <Star
+                      key={star}
+                      className={`w-3.5 h-3.5 ${
+                        star <= Math.round(averageRating)
+                          ? 'fill-[#C9972C] text-[#C9972C]'
+                          : 'text-[#D4C3E8]'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="font-semibold text-[#1E122B] tabular-nums">
+                  {averageRating.toFixed(1)}
+                </span>
+                <span>
+                  ({reviews.length} {reviews.length === 1 ? 'review' : 'reviews'})
+                </span>
+              </div>
+            )}
+
+            <div className="flex items-baseline gap-3 mb-4">
+              <p className="text-2xl font-bold text-[#5B21B6] tabular-nums">
+                {formatNaira(product.priceNgn)}
+              </p>
+              {product.oldPriceNgn && product.oldPriceNgn > product.priceNgn && (
+                <p className="text-base text-[#7A6B8D] line-through tabular-nums">
+                  {formatNaira(product.oldPriceNgn)}
+                </p>
+              )}
+            </div>
+
+            {product.sizes && (
+              <div className="mb-3 px-3 py-2 rounded-lg bg-[#F4EFF8] border border-[#E2D6EE] text-xs font-medium text-[#4C1D95]">
+                Available Sizes:{' '}
+                <span className="text-[#1E122B]">{product.sizes}</span>
+              </div>
+            )}
+
+            <p className="text-sm text-[#57486B] leading-relaxed mb-6">
+              {product.description}
             </p>
 
-            <button
-              type="button"
-              disabled={!product.inStock}
-              onClick={() => {
-                onAddToCart(product);
-                onClose();
-              }}
-              className="w-full h-11 px-5 rounded-lg bg-[#5B21B6] text-white text-sm font-semibold hover:bg-[#4C1D95] disabled:bg-[#EAE4F0] disabled:text-[#7D6E8F] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <ShoppingBag className="w-4 h-4" aria-hidden="true" />
-              <span>{product.inStock ? 'Add to Cart' : 'Currently Out of Stock'}</span>
-            </button>
+            <div className="mt-auto space-y-3 pt-4 border-t border-[#E8DFF0]">
+              <p className="text-xs text-[#6B5B7E]">
+                Nationwide delivery available across Lagos, Ogun, Oyo, Abuja, Port Harcourt, and all Nigerian states.
+              </p>
+
+              <button
+                type="button"
+                disabled={!product.inStock}
+                onClick={() => {
+                  onAddToCart(product);
+                  onClose();
+                }}
+                className="w-full h-11 px-5 rounded-lg bg-[#5B21B6] text-white text-sm font-semibold hover:bg-[#4C1D95] disabled:bg-[#EAE4F0] disabled:text-[#7D6E8F] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+                <span>
+                  {product.inStock ? 'Add to Cart' : 'Currently Out of Stock'}
+                </span>
+              </button>
+            </div>
           </div>
+        </div>
+
+        {/* Customer Ratings & Reviews Section */}
+        <div className="border-t border-[#E8DFF0] bg-[#FAF8FB] p-6 sm:p-8 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-lg font-semibold text-[#1E122B]">
+                Customer Reviews &amp; Ratings
+              </h3>
+              <p className="text-xs text-[#57486B]">
+                {reviews.length === 0
+                  ? 'Be the first customer to rate and review this item.'
+                  : `Average ${averageRating.toFixed(1)} out of 5 stars (${reviews.length} ${
+                      reviews.length === 1 ? 'review' : 'reviews'
+                    })`}
+              </p>
+            </div>
+          </div>
+
+          {/* Add Review Form */}
+          <form
+            onSubmit={(e) => void handleReviewSubmit(e)}
+            className="bg-white border border-[#E8DFF0] rounded-xl p-4 sm:p-5 space-y-3.5"
+          >
+            {reviewError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-lg bg-[#FDF2F4] border border-[#F5C2C7] text-xs text-[#842029]"
+              >
+                {reviewError}
+              </div>
+            )}
+            {reviewSuccess && (
+              <div
+                role="status"
+                className="p-2.5 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-xs text-[#065F46]"
+              >
+                {reviewSuccess}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <span className="block text-xs font-semibold text-[#1E122B] mb-1">
+                  Your Star Rating *
+                </span>
+                <div className="flex items-center gap-1">
+                  {[1, 2, 3, 4, 5].map((star) => {
+                    const active = star <= (hoverRating || rating);
+                    return (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setRating(star)}
+                        onMouseEnter={() => setHoverRating(star)}
+                        onMouseLeave={() => setHoverRating(0)}
+                        aria-label={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
+                        className="p-1 cursor-pointer transition-transform hover:scale-110"
+                      >
+                        <Star
+                          className={`w-5 h-5 ${
+                            active
+                              ? 'fill-[#C9972C] text-[#C9972C]'
+                              : 'text-[#D4C3E8]'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                  <span className="ml-1.5 text-xs font-semibold text-[#57486B] tabular-nums">
+                    {rating}/5
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex-1 min-w-[180px]">
+                <label
+                  htmlFor="review-author"
+                  className="block text-xs font-semibold text-[#1E122B] mb-1"
+                >
+                  Your Name
+                </label>
+                <input
+                  id="review-author"
+                  type="text"
+                  maxLength={80}
+                  value={author}
+                  onChange={(e) => setAuthor(e.target.value)}
+                  placeholder="e.g. Tunde A."
+                  className="w-full h-9 px-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="review-comment"
+                className="block text-xs font-semibold text-[#1E122B] mb-1"
+              >
+                Review Comment *
+              </label>
+              <textarea
+                id="review-comment"
+                required
+                minLength={2}
+                maxLength={400}
+                rows={2}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                placeholder="Share quality, fit, freshness, or delivery feedback..."
+                className="w-full p-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white resize-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submittingReview}
+              className="h-9 px-4 bg-[#5B21B6] text-white text-xs sm:text-sm font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {submittingReview ? 'Submitting...' : 'Submit Review'}
+            </button>
+          </form>
+
+          {/* Existing Reviews List */}
+          {reviews.length > 0 && (
+            <div className="space-y-3">
+              {reviews.map((rev) => (
+                <div
+                  key={rev.id}
+                  className="bg-white border border-[#E8DFF0] rounded-xl p-4 space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-[#1E122B]">
+                        {rev.author}
+                      </span>
+                      <div className="flex items-center gap-0.5" aria-label={`${rev.rating} out of 5 stars`}>
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <Star
+                            key={star}
+                            className={`w-3.5 h-3.5 ${
+                              star <= rev.rating
+                                ? 'fill-[#C9972C] text-[#C9972C]'
+                                : 'text-[#D4C3E8]'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-[#7A6B8D]">
+                      {new Date(rev.createdAt).toLocaleDateString('en-NG')}
+                    </span>
+                  </div>
+                  <p className="text-sm text-[#57486B] leading-relaxed">
+                    {rev.comment}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

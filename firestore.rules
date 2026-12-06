@@ -38,6 +38,17 @@ service cloud.firestore {
       return category is string && category.size() >= 1 && category.size() <= 80;
     }
 
+    function isValidProductReview(rev) {
+      return rev is map
+        && rev.keys().hasAll(['id', 'author', 'rating', 'comment', 'createdAt'])
+        && rev.keys().hasOnly(['id', 'author', 'rating', 'comment', 'createdAt'])
+        && rev.id is string && rev.id.size() >= 1 && rev.id.size() <= 64
+        && rev.author is string && rev.author.size() >= 1 && rev.author.size() <= 80
+        && rev.rating is int && rev.rating >= 1 && rev.rating <= 5
+        && rev.comment is string && rev.comment.size() >= 2 && rev.comment.size() <= 400
+        && rev.createdAt is string && rev.createdAt.size() >= 8 && rev.createdAt.size() <= 40;
+    }
+
     function isValidProduct(data) {
       return data.keys().hasAll([
           'name', 'category', 'priceNgn', 'description',
@@ -45,7 +56,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'name', 'category', 'subCategory', 'sizes', 'priceNgn', 'oldPriceNgn', 'description',
-          'imageUrl', 'inStock', 'featured', 'createdAt', 'updatedAt'
+          'imageUrl', 'inStock', 'featured', 'reviews', 'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && isValidCategoryName(data.category)
@@ -57,6 +68,7 @@ service cloud.firestore {
         && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 750000
         && data.inStock is bool
         && data.featured is bool
+        && (!('reviews' in data) || (data.reviews is list && data.reviews.size() <= 50 && (data.reviews.size() == 0 || isValidProductReview(data.reviews[0]))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -211,15 +223,23 @@ service cloud.firestore {
         && isValidProduct(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isAdmin()
-        && isValidId(productId)
+      allow update: if isValidId(productId)
         && isValidProduct(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'category', 'subCategory', 'sizes', 'priceNgn', 'oldPriceNgn', 'description',
-          'imageUrl', 'inStock', 'featured', 'updatedAt'
-        ]);
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'subCategory', 'sizes', 'priceNgn', 'oldPriceNgn', 'description',
+            'imageUrl', 'inStock', 'featured', 'reviews', 'updatedAt'
+          ])) ||
+          (isSignedIn()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reviews', 'updatedAt'])
+            && incoming().reviews is list
+            && incoming().reviews.size() >= 1
+            && incoming().reviews.size() <= 50
+            && (!('reviews' in existing()) || incoming().reviews.size() == existing().reviews.size() + 1)
+          )
+        );
       allow delete: if isAdmin() && isValidId(productId);
     }
 
