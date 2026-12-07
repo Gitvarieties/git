@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   Lock,
   LogOut,
+  Mail,
   Menu,
   Package,
   Plus,
@@ -36,6 +37,7 @@ import {
   formatNaira,
 } from '../data/initialProducts';
 import {
+  auth,
   createProductInStore,
   deleteCategoryFromStore,
   deleteProductFromStore,
@@ -46,6 +48,8 @@ import {
   saveStoreSettingsToStore,
   seedDefaultCategoriesToStore,
   seedStarterCatalog,
+  sendVerificationToUser,
+  signInWithGoogleAccount,
   updateOrderStatusInStore,
   updateProductInStore,
   upsertCategoryInStore,
@@ -402,8 +406,26 @@ export function AdminDashboard({
     isAdmin &&
     Boolean(user?.email && user.email.toLowerCase().trim() === ADMIN_EMAIL);
 
-  const loadOrdersAndCustomers = async () => {
+  const [cloudVerified, setCloudVerified] = useState(
+    Boolean(user?.emailVerified)
+  );
+  const [verifyingAction, setVerifyingAction] = useState(false);
+  const [verificationMsg, setVerificationMsg] = useState<string | null>(null);
+  const [verificationErr, setVerificationErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCloudVerified(Boolean(user?.emailVerified));
+  }, [user?.emailVerified, user?.uid]);
+
+  const hasCloudAdminAccess = hasFrontendAdminAccess && cloudVerified;
+
+  const loadOrdersAndCustomers = async (verifiedOverride?: boolean) => {
     if (!hasFrontendAdminAccess) return;
+    const canQueryCloud =
+      typeof verifiedOverride === 'boolean'
+        ? verifiedOverride
+        : hasCloudAdminAccess;
+
     setOrdersLoading(true);
     setCustomersLoading(true);
     const localOrders = getAllLocalOrders();
@@ -419,6 +441,11 @@ export function AdminDashboard({
       });
 
     try {
+      if (!canQueryCloud) {
+        setOrders(applyStatusOverrides(localOrders));
+        return;
+      }
+
       const [ordersRes, customersRes] = await Promise.allSettled([
         fetchAllOrders(),
         fetchAllCustomersFromStore(),
@@ -449,7 +476,83 @@ export function AdminDashboard({
     if (hasFrontendAdminAccess) {
       void loadOrdersAndCustomers();
     }
-  }, [hasFrontendAdminAccess, user?.uid]);
+  }, [hasFrontendAdminAccess, hasCloudAdminAccess, user?.uid]);
+
+  const handleSendAdminVerificationEmail = async () => {
+    if (!user) return;
+    setVerifyingAction(true);
+    setVerificationMsg(null);
+    setVerificationErr(null);
+    try {
+      await sendVerificationToUser(user);
+      setVerificationMsg(
+        `Verification link sent to ${user.email}. Open the link in your inbox, then click "I've Verified — Refresh".`
+      );
+    } catch (err) {
+      setVerificationErr(
+        err instanceof Error
+          ? err.message
+          : 'Could not send verification email right now.'
+      );
+    } finally {
+      setVerifyingAction(false);
+    }
+  };
+
+  const handleRefreshEmailVerification = async () => {
+    const activeUser = auth.currentUser || user;
+    if (!activeUser) return;
+    setVerifyingAction(true);
+    setVerificationMsg(null);
+    setVerificationErr(null);
+    try {
+      await activeUser.reload();
+      await activeUser.getIdToken(true);
+      const nowVerified = Boolean(activeUser.emailVerified);
+      setCloudVerified(nowVerified);
+      if (nowVerified) {
+        setVerificationMsg('Admin email verified. Loading cloud orders and customers...');
+        await onRefreshAll();
+        await loadOrdersAndCustomers(true);
+      } else {
+        setVerificationErr(
+          'Email is not verified yet. Please click the verification link in your inbox or use Verify with Google.'
+        );
+      }
+    } catch (err) {
+      setVerificationErr(
+        err instanceof Error ? err.message : 'Unable to refresh verification status.'
+      );
+    } finally {
+      setVerifyingAction(false);
+    }
+  };
+
+  const handleVerifyWithGoogle = async () => {
+    setVerifyingAction(true);
+    setVerificationMsg(null);
+    setVerificationErr(null);
+    try {
+      const verifiedUser = await signInWithGoogleAccount();
+      const verifiedEmail = verifiedUser.email?.toLowerCase().trim() || '';
+      if (verifiedEmail === ADMIN_EMAIL && verifiedUser.emailVerified) {
+        setCloudVerified(true);
+        setVerificationMsg('Verified with Google. Syncing cloud orders and customers...');
+        await onRefreshAll();
+        await loadOrdersAndCustomers(true);
+      } else {
+        setVerificationErr(
+          `Please select the ${ADMIN_EMAIL} Google account to enable cloud sync.`
+        );
+      }
+    } catch (err) {
+      setVerificationErr(
+        err instanceof Error ? err.message : 'Google verification did not complete.'
+      );
+    } finally {
+      setVerifyingAction(false);
+    }
+  };
 
   // Combined customers list from registered Firestore users, local accounts, and order records
   const customerRecords: AdminCustomerRecord[] = useMemo(() => {
@@ -781,17 +884,19 @@ export function AdminDashboard({
     try {
       if (editingId) {
         let updatedProduct: Product | null = null;
-        try {
-          let currentList = activeProducts;
-          if (usingStarterCatalog) {
-            currentList = await seedStarterCatalog(activeProducts);
+        if (hasCloudAdminAccess) {
+          try {
+            let currentList = activeProducts;
+            if (usingStarterCatalog) {
+              currentList = await seedStarterCatalog(activeProducts);
+            }
+            const existsInCloud = currentList.some((p) => p.id === editingId);
+            updatedProduct = existsInCloud
+              ? await updateProductInStore(editingId, payload)
+              : await createProductInStore(payload);
+          } catch {
+            // Graceful local fallback
           }
-          const existsInCloud = currentList.some((p) => p.id === editingId);
-          updatedProduct = existsInCloud
-            ? await updateProductInStore(editingId, payload)
-            : await createProductInStore(payload);
-        } catch {
-          // Graceful local fallback when Firestore permission requires Google verification
         }
         const finalProduct = updatedProduct ?? buildLocalProduct(editingId);
         const next = activeProducts.map((p) =>
@@ -802,13 +907,15 @@ export function AdminDashboard({
         setProductMsg(`Updated "${finalProduct.name}".`);
       } else {
         let createdProduct: Product | null = null;
-        try {
-          if (usingStarterCatalog) {
-            await seedStarterCatalog(activeProducts);
+        if (hasCloudAdminAccess) {
+          try {
+            if (usingStarterCatalog) {
+              await seedStarterCatalog(activeProducts);
+            }
+            createdProduct = await createProductInStore(payload);
+          } catch {
+            // Graceful local fallback
           }
-          createdProduct = await createProductInStore(payload);
-        } catch {
-          // Graceful local fallback
         }
         const finalProduct = createdProduct ?? buildLocalProduct();
         const next = [finalProduct, ...activeProducts];
@@ -832,15 +939,17 @@ export function AdminDashboard({
     setProductError(null);
     setProductMsg(null);
     try {
-      try {
-        if (usingStarterCatalog) {
-          const remaining = activeProducts.filter((p) => p.id !== productId);
-          await seedStarterCatalog(remaining);
-        } else {
-          await deleteProductFromStore(productId);
+      if (hasCloudAdminAccess) {
+        try {
+          if (usingStarterCatalog) {
+            const remaining = activeProducts.filter((p) => p.id !== productId);
+            await seedStarterCatalog(remaining);
+          } else {
+            await deleteProductFromStore(productId);
+          }
+        } catch {
+          // Fallback to local override
         }
-      } catch {
-        // Fallback to local override
       }
       const next = activeProducts.filter((p) => p.id !== productId);
       onProductsChanged(next);
@@ -862,10 +971,12 @@ export function AdminDashboard({
   ) => {
     setUpdatingOrderId(orderId);
     try {
-      try {
-        await updateOrderStatusInStore(orderId, newStatus);
-      } catch {
-        // Fallback smoothly for local or unverified sessions
+      if (hasCloudAdminAccess) {
+        try {
+          await updateOrderStatusInStore(orderId, newStatus);
+        } catch {
+          // Fallback smoothly
+        }
       }
       saveOrderStatusOverride(orderId, newStatus);
       updateLocalOrderStatus(orderId, newStatus);
@@ -924,7 +1035,7 @@ export function AdminDashboard({
     setCategoryMsg(null);
     try {
       let baseCats = categories;
-      if (usingDefaultCategories) {
+      if (hasCloudAdminAccess && usingDefaultCategories) {
         try {
           baseCats = await seedDefaultCategoriesToStore(categories);
         } catch {
@@ -943,10 +1054,12 @@ export function AdminDashboard({
       };
 
       let savedItem = newItem;
-      try {
-        savedItem = await upsertCategoryInStore(newItem, true);
-      } catch {
-        // Use local fallback
+      if (hasCloudAdminAccess) {
+        try {
+          savedItem = await upsertCategoryInStore(newItem, true);
+        } catch {
+          // Use local fallback
+        }
       }
 
       const next = [...baseCats, savedItem];
@@ -981,7 +1094,7 @@ export function AdminDashboard({
     setCategoryMsg(null);
     try {
       let baseCats = categories;
-      if (usingDefaultCategories) {
+      if (hasCloudAdminAccess && usingDefaultCategories) {
         try {
           baseCats = await seedDefaultCategoriesToStore(categories);
         } catch {
@@ -1000,13 +1113,15 @@ export function AdminDashboard({
         imageUrl: editCatImage || targetCat.imageUrl,
       };
 
-      try {
-        await upsertCategoryInStore(updatedCat, !updatedCat.id);
-        if (originalCat.category !== newName && !usingStarterCatalog) {
-          await renameCategoryInProductsInStore(originalCat.category, newName);
+      if (hasCloudAdminAccess) {
+        try {
+          await upsertCategoryInStore(updatedCat, !updatedCat.id);
+          if (originalCat.category !== newName && !usingStarterCatalog) {
+            await renameCategoryInProductsInStore(originalCat.category, newName);
+          }
+        } catch {
+          // Local fallback
         }
-      } catch {
-        // Local fallback
       }
 
       const nextCats = baseCats.map((c) =>
@@ -1045,15 +1160,17 @@ export function AdminDashboard({
         categories.find((c) => c.category !== cat.category)?.category ||
         'And Much More';
 
-      try {
-        if (cat.id) {
-          await deleteCategoryFromStore(cat.id);
+      if (hasCloudAdminAccess) {
+        try {
+          if (cat.id) {
+            await deleteCategoryFromStore(cat.id);
+          }
+          if (!usingStarterCatalog) {
+            await renameCategoryInProductsInStore(cat.category, fallbackCat);
+          }
+        } catch {
+          // Local fallback
         }
-        if (!usingStarterCatalog) {
-          await renameCategoryInProductsInStore(cat.category, fallbackCat);
-        }
-      } catch {
-        // Local fallback
       }
 
       const nextCats = categories.filter((c) => c.category !== cat.category);
@@ -1095,12 +1212,14 @@ export function AdminDashboard({
         stockQty: prod.stockQty ?? null,
         featured: prod.featured,
       };
-      try {
-        if (!usingStarterCatalog) {
-          await updateProductInStore(productId, updatedFields);
+      if (hasCloudAdminAccess) {
+        try {
+          if (!usingStarterCatalog) {
+            await updateProductInStore(productId, updatedFields);
+          }
+        } catch {
+          // Local fallback
         }
-      } catch {
-        // Local fallback
       }
       const next = activeProducts.map((p) =>
         p.id === productId ? { ...p, category: newCategory } : p
@@ -1307,10 +1426,12 @@ export function AdminDashboard({
 
     try {
       let saved = candidate;
-      try {
-        saved = await saveStoreSettingsToStore(candidate);
-      } catch {
-        saved = candidate;
+      if (hasCloudAdminAccess) {
+        try {
+          saved = await saveStoreSettingsToStore(candidate);
+        } catch {
+          saved = candidate;
+        }
       }
       onSettingsChanged(saved);
       saveLocalSettingsOverride(saved);
@@ -1648,6 +1769,59 @@ export function AdminDashboard({
               </button>
             </div>
           </div>
+
+          {hasFrontendAdminAccess && !cloudVerified && (
+            <div className="bg-[#FFFBEB] border border-[#F3DC96] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs sm:text-sm font-semibold text-[#7C560A] inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>
+                    Email verification required for live Firestore Orders &amp; Customers sync
+                  </span>
+                </p>
+                <p className="text-xs text-[#6B4E12]">
+                  You signed in with Email/Password ({user?.email}). Edits save locally right now—verify your admin email or click Verify with Google to sync cloud Orders &amp; Users.
+                </p>
+                {verificationMsg && (
+                  <p className="text-xs font-semibold text-[#0F766E]">
+                    {verificationMsg}
+                  </p>
+                )}
+                {verificationErr && (
+                  <p className="text-xs font-semibold text-[#842029]">
+                    {verificationErr}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={verifyingAction}
+                  onClick={() => void handleVerifyWithGoogle()}
+                  className="h-9 px-3.5 bg-[#5B21B6] text-white text-xs font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  Verify with Google
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyingAction}
+                  onClick={() => void handleSendAdminVerificationEmail()}
+                  className="h-9 px-3.5 border border-[#D4C3E8] bg-white text-[#1E122B] text-xs font-semibold rounded-lg hover:bg-[#F4EFF8] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Send Verification Email</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyingAction}
+                  onClick={() => void handleRefreshEmailVerification()}
+                  className="h-9 px-3 border border-[#C9972C] bg-[#FDF8EA] text-[#7C560A] text-xs font-semibold rounded-lg hover:bg-[#FAEECC] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  I&apos;ve Verified — Refresh
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Mobile Section Switcher */}
           <div className="lg:hidden flex items-center gap-1.5 p-1.5 bg-[#F4EFF8] border border-[#E2D6EE] rounded-xl overflow-x-auto">

@@ -210,6 +210,9 @@ export async function signUpWithEmailPassword(input: {
     } catch {
       // Do not block sign-up completion if Firestore profile sync hits transient network error
     }
+    void sendEmailVerification(credential.user).catch(() => {
+      // Non-fatal if verification email rate-limited or unsupported
+    });
     return credential.user;
   } catch (error) {
     throw new Error(formatFirebaseAuthError(error, 'signup'));
@@ -1134,7 +1137,10 @@ export async function saveUserProfile(profile: UserProfile): Promise<UserProfile
   const path = `users/${profile.uid}`;
   const cleanName = profile.name.trim().slice(0, 100) || 'Valued Customer';
   const cleanPhone = profile.phone.trim().slice(0, 24);
-  const cleanEmail = profile.email.trim().slice(0, 150);
+  const cleanEmail =
+    profile.email.trim().toLowerCase().slice(0, 150) ||
+    auth.currentUser?.email?.trim().toLowerCase().slice(0, 150) ||
+    'customer@gitvarieties.com';
   try {
     const ref = doc(db, 'users', profile.uid);
     const existingSnap = await getDoc(ref);
