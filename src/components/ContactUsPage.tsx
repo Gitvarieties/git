@@ -13,6 +13,7 @@ import {
 import {
   ADMIN_EMAIL,
   DEFAULT_STORE_SETTINGS,
+  type PagesContentConfig,
   type StoreSettings,
 } from '../types';
 import {
@@ -26,9 +27,11 @@ import {
 export function ContactUsPage({
   onBackToShop,
   storeSettings = DEFAULT_STORE_SETTINGS,
+  pageContent,
 }: {
   onBackToShop: () => void;
   storeSettings?: StoreSettings;
+  pageContent?: PagesContentConfig;
 }) {
   const [copied, setCopied] = useState(false);
   const [name, setName] = useState('');
@@ -81,10 +84,11 @@ export function ContactUsPage({
           Visit &amp; Connect
         </p>
         <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E122B] leading-tight mb-3">
-          Contact {storeSettings.brandName}
+          {pageContent?.contactHeading || `Contact ${storeSettings.brandName}`}
         </h1>
         <p className="text-base text-[#57486B] leading-relaxed">
-          Reach our store team directly for Household Essentials, Fashion (Bags, Handbags, Clothes, T-shirts, Sneakers, Heels, Gowns &amp; Native Wears), Food Items, Grocery, Toiletries, order support, and nationwide delivery across Nigeria.
+          {pageContent?.contactIntro ||
+            'Reach our store team directly for Household Essentials, Fashion (Bags, Handbags, Clothes, T-shirts, Sneakers, Heels, Gowns & Native Wears), Food Items, Grocery, Toiletries, order support, and nationwide delivery across Nigeria.'}
         </p>
       </div>
 
@@ -234,11 +238,15 @@ export function ContactUsPage({
               </p>
               <div className="flex justify-between text-xs sm:text-sm text-[#57486B]">
                 <span>Monday – Friday</span>
-                <span className="font-medium text-[#1E122B]">8:30 AM – 7:00 PM</span>
+                <span className="font-medium text-[#1E122B]">
+                  {pageContent?.contactWeekdayHours || '8:30 AM – 7:00 PM'}
+                </span>
               </div>
               <div className="flex justify-between text-xs sm:text-sm text-[#57486B]">
                 <span>Saturday</span>
-                <span className="font-medium text-[#1E122B]">9:00 AM – 6:30 PM</span>
+                <span className="font-medium text-[#1E122B]">
+                  {pageContent?.contactSaturdayHours || '9:00 AM – 6:30 PM'}
+                </span>
               </div>
               <div className="flex justify-between text-xs sm:text-sm text-[#57486B]">
                 <span>Sunday (Online Orders)</span>

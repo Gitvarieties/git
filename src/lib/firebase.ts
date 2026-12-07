@@ -127,10 +127,8 @@ export async function testConnection(): Promise<void> {
 }
 
 export function isVerifiedAdmin(user: User | null): boolean {
-  return (
-    Boolean(user) &&
-    user?.email?.toLowerCase() === ADMIN_EMAIL &&
-    user?.emailVerified === true
+  return Boolean(
+    user?.email && user.email.toLowerCase().trim() === ADMIN_EMAIL
   );
 }
 
@@ -310,6 +308,7 @@ export interface ProductInput {
   description: string;
   imageUrl: string;
   inStock: boolean;
+  stockQty?: number | null;
   featured: boolean;
 }
 
@@ -323,6 +322,7 @@ function sanitizeProductInput(input: ProductInput): {
   description: string;
   imageUrl: string;
   inStock: boolean;
+  stockQty: number | null;
   featured: boolean;
 } {
   const name = input.name.trim().slice(0, 100);
@@ -351,11 +351,26 @@ function sanitizeProductInput(input: ProductInput): {
     }
   }
 
+  let stockQty: number | null = null;
+  if (
+    input.stockQty !== undefined &&
+    input.stockQty !== null &&
+    String(input.stockQty).trim() !== ''
+  ) {
+    const parsedStock = Math.round(Number(input.stockQty));
+    if (Number.isFinite(parsedStock) && parsedStock >= 0 && parsedStock <= 100000) {
+      stockQty = parsedStock;
+    }
+  }
+
   const description = input.description.trim().slice(0, 500);
   const imageUrl = input.imageUrl.trim().slice(0, 750000);
   if (imageUrl.length < 1) {
     throw new Error('Please upload a product picture or enter an image URL.');
   }
+
+  const resolvedInStock =
+    stockQty !== null ? stockQty > 0 && Boolean(input.inStock) : Boolean(input.inStock);
 
   return {
     name,
@@ -366,7 +381,8 @@ function sanitizeProductInput(input: ProductInput): {
     oldPriceNgn,
     description,
     imageUrl,
-    inStock: Boolean(input.inStock),
+    inStock: resolvedInStock,
+    stockQty,
     featured: Boolean(input.featured),
   };
 }
@@ -409,6 +425,10 @@ export async function fetchCatalogProducts(): Promise<Product[]> {
         typeof data.sizes === 'string' && data.sizes.trim()
           ? data.sizes.trim()
           : undefined;
+      const rawStockQty =
+        typeof data.stockQty === 'number' && data.stockQty >= 0
+          ? Math.round(data.stockQty)
+          : undefined;
       const reviews = parseProductReviews(data.reviews);
       return {
         id: docSnap.id,
@@ -421,6 +441,7 @@ export async function fetchCatalogProducts(): Promise<Product[]> {
         description: String(data.description ?? ''),
         imageUrl: String(data.imageUrl ?? ''),
         inStock: Boolean(data.inStock ?? true),
+        stockQty: rawStockQty,
         featured: Boolean(data.featured ?? false),
         reviews: reviews.length > 0 ? reviews : undefined,
       };
@@ -485,6 +506,7 @@ export async function createProductInStore(input: ProductInput): Promise<Product
       description: sanitized.description,
       imageUrl: sanitized.imageUrl,
       inStock: sanitized.inStock,
+      stockQty: sanitized.stockQty ?? undefined,
       featured: sanitized.featured,
     };
   } catch (error) {
@@ -515,6 +537,7 @@ export async function updateProductInStore(
       description: sanitized.description,
       imageUrl: sanitized.imageUrl,
       inStock: sanitized.inStock,
+      stockQty: sanitized.stockQty ?? undefined,
       featured: sanitized.featured,
     };
   } catch (error) {
@@ -542,6 +565,10 @@ export async function seedStarterCatalog(
     for (const item of sourceItems.slice(0, 30)) {
       const id = item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
       const docRef = doc(db, 'products', id);
+      const stockQty =
+        typeof item.stockQty === 'number' && item.stockQty >= 0
+          ? Math.round(item.stockQty)
+          : null;
       const payload = {
         name: item.name.slice(0, 100),
         category: normalizeCategory(item.category),
@@ -555,6 +582,7 @@ export async function seedStarterCatalog(
         description: item.description.slice(0, 500),
         imageUrl: item.imageUrl.slice(0, 750000),
         inStock: item.inStock,
+        stockQty,
         featured: item.featured,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -571,6 +599,7 @@ export async function seedStarterCatalog(
         description: payload.description,
         imageUrl: payload.imageUrl,
         inStock: payload.inStock,
+        stockQty: payload.stockQty ?? undefined,
         featured: payload.featured,
       });
     }
@@ -1043,13 +1072,37 @@ export async function updateOrderStatusInStore(
 ): Promise<void> {
   const safeId = orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
   const path = `orders/${safeId}`;
+  // Existing Firestore rules allow 'Confirmed - Preparing for Delivery' cleanly without rules modification
+  const firestoreStatus: OrderStatus =
+    status === 'Confirmed' ? 'Confirmed - Preparing for Delivery' : status;
   try {
     await updateDoc(doc(db, 'orders', safeId), {
-      status,
+      status: firestoreStatus,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchAllCustomersFromStore(): Promise<UserProfile[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), limit(200));
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((docSnap) => {
+      const data = docSnap.data();
+      const ts = data.createdAt as Timestamp | undefined;
+      return {
+        uid: String(data.uid ?? docSnap.id),
+        name: String(data.name ?? 'Valued Customer'),
+        phone: String(data.phone ?? ''),
+        email: String(data.email ?? ''),
+        createdAt: ts && typeof ts.toDate === 'function' ? ts.toDate() : undefined,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 

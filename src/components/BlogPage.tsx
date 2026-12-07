@@ -7,32 +7,34 @@ interface BlogPageProps {
   initialSlug?: string | null;
   onSelectPostSlug: (slug: string | null) => void;
   onNavigate: (page: ActivePage, sectionId?: string) => void;
+  blogPosts?: BlogPost[];
 }
 
 export function BlogPage({
   initialSlug = null,
   onSelectPostSlug,
   onNavigate,
+  blogPosts = BLOG_POSTS,
 }: BlogPageProps) {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
   const categories = useMemo(
-    () => ['All', ...Array.from(new Set(BLOG_POSTS.map((p) => p.category)))],
-    []
+    () => ['All', ...Array.from(new Set(blogPosts.map((p) => p.category)))],
+    [blogPosts]
   );
 
   const activePost: BlogPost | null = useMemo(
     () =>
       initialSlug
-        ? BLOG_POSTS.find((p) => p.slug === initialSlug) ?? null
+        ? blogPosts.find((p) => p.slug === initialSlug) ?? null
         : null,
-    [initialSlug]
+    [initialSlug, blogPosts]
   );
 
   const filteredPosts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return BLOG_POSTS.filter((post) => {
+    return blogPosts.filter((post) => {
       if (selectedCategory !== 'All' && post.category !== selectedCategory) {
         return false;
       }
@@ -43,10 +45,10 @@ export function BlogPage({
         post.category.toLowerCase().includes(q)
       );
     });
-  }, [search, selectedCategory]);
+  }, [search, selectedCategory, blogPosts]);
 
   if (activePost) {
-    const related = BLOG_POSTS.filter((p) => p.slug !== activePost.slug).slice(
+    const related = blogPosts.filter((p) => p.slug !== activePost.slug).slice(
       0,
       3
     );

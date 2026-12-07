@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { STORE_CONTACT } from '../types';
+import { STORE_CONTACT, type BannersConfig } from '../types';
 
 interface WelcomeModalProps {
   isOpen: boolean;
   onClose: () => void;
   onShopCollection?: () => void;
+  bannersConfig?: BannersConfig;
 }
 
 const WELCOME_VOICE_TEXT =
@@ -63,6 +64,7 @@ export function WelcomeModal({
   isOpen,
   onClose,
   onShopCollection,
+  bannersConfig,
 }: WelcomeModalProps) {
   const [imageFailed, setImageFailed] = useState(false);
 
@@ -119,7 +121,8 @@ export function WelcomeModal({
 
   if (!isOpen) return null;
 
-  const flyerSrc = STORE_CONTACT.welcomePopupImagePath;
+  const flyerSrc =
+    bannersConfig?.popupImageUrl || STORE_CONTACT.welcomePopupImagePath;
   const showFallbackBanner = !flyerSrc || imageFailed;
 
   return (
@@ -160,10 +163,12 @@ export function WelcomeModal({
               Shop Smart, Live Better
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
-              GIT VARIETIES AND ESSENTIALS STORE
+              {bannersConfig?.popupFallbackTitle ||
+                'GIT VARIETIES AND ESSENTIALS STORE'}
             </h2>
             <p className="mt-3 text-sm text-white/90 max-w-xs">
-              Household Essentials, Fashion, Food Items, Grocery, Toiletries &amp; More at affordable prices.
+              {bannersConfig?.popupFallbackSubtitle ||
+                'Household Essentials, Fashion, Food Items, Grocery, Toiletries & More at affordable prices.'}
             </p>
           </div>
         )}
@@ -174,7 +179,7 @@ export function WelcomeModal({
           onClick={handleShopCollection}
           className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-[9998] h-10 px-6 bg-[#5B21B6] hover:bg-[#4C1D95] text-white text-xs sm:text-sm font-semibold rounded-full shadow-lg border border-white/25 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#C9972C]"
         >
-          Shop Collection
+          {bannersConfig?.popupButtonText || 'Shop Collection'}
         </button>
       </div>
     </div>

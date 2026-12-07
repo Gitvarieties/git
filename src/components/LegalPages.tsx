@@ -4,6 +4,7 @@ import { formatNaira } from '../data/initialProducts';
 import {
   ADMIN_EMAIL,
   DEFAULT_STORE_SETTINGS,
+  type PagesContentConfig,
   type StoreSettings,
 } from '../types';
 import { type ActivePage } from './Header';
@@ -12,12 +13,14 @@ interface LegalPageProps {
   onNavigate: (page: ActivePage, sectionId?: string) => void;
   storeSettings?: StoreSettings;
   focusCookies?: boolean;
+  pageContent?: PagesContentConfig;
 }
 
 export function PrivacyPolicyPage({
   onNavigate,
   storeSettings = DEFAULT_STORE_SETTINGS,
   focusCookies = false,
+  pageContent,
 }: LegalPageProps) {
   return (
     <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
@@ -32,7 +35,7 @@ export function PrivacyPolicyPage({
             : 'Privacy Policy & Cookie Notice'}
         </h1>
         <p className="text-sm text-[#6B5B7E]">
-          Last updated: December 6, 2026 · Applies to https://gitvarieties.com ({storeSettings.brandName})
+          {pageContent?.privacyUpdatedLabel || 'Last updated: December 6, 2026'} · Applies to https://gitvarieties.com ({storeSettings.brandName})
         </p>
       </div>
 
@@ -43,7 +46,9 @@ export function PrivacyPolicyPage({
           </h2>
           <p>
             {storeSettings.brandName} (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;us&rdquo;) operates the online retail storefront and lifestyle journal at{' '}
-            <strong>gitvarieties.com</strong> from our store at {storeSettings.address}. We are committed to protecting the privacy and personal information of every visitor, shopper, and registered customer.
+            <strong>gitvarieties.com</strong> from our store at {storeSettings.address}.{' '}
+            {pageContent?.privacyIntroNote ||
+              'We are committed to protecting the privacy and personal information of every visitor, shopper, and registered customer.'}
           </p>
         </section>
 
@@ -162,6 +167,7 @@ export function PrivacyPolicyPage({
 export function TermsPage({
   onNavigate,
   storeSettings = DEFAULT_STORE_SETTINGS,
+  pageContent,
 }: LegalPageProps) {
   return (
     <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
@@ -174,7 +180,7 @@ export function TermsPage({
           Terms &amp; Conditions
         </h1>
         <p className="text-sm text-[#6B5B7E]">
-          Last updated: December 6, 2026 · {storeSettings.brandName}
+          {pageContent?.termsUpdatedLabel || 'Last updated: December 6, 2026'} · {storeSettings.brandName}
         </p>
       </div>
 
@@ -264,6 +270,7 @@ export function TermsPage({
 export function ShippingReturnsPage({
   onNavigate,
   storeSettings = DEFAULT_STORE_SETTINGS,
+  pageContent,
 }: LegalPageProps) {
   return (
     <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
@@ -276,7 +283,8 @@ export function ShippingReturnsPage({
           Shipping &amp; Returns Policy
         </h1>
         <p className="text-sm text-[#6B5B7E]">
-          Fast nationwide dispatch from {storeSettings.address}
+          {pageContent?.shippingSubtitle ||
+            `Fast nationwide dispatch from ${storeSettings.address}`}
         </p>
       </div>
 
@@ -352,7 +360,8 @@ export function ShippingReturnsPage({
               For hygiene and food safety reasons, opened food items, opened grocery packs, and opened toiletries cannot be returned unless damaged or expired upon arrival.
             </li>
             <li>
-              Once approved, we arrange a replacement dispatch or process a full refund back to your Nigerian bank account within 2 to 5 business days.
+              {pageContent?.shippingReturnsNote ||
+                'Once approved, we arrange a replacement dispatch or process a full refund back to your Nigerian bank account within 2 to 5 business days.'}
             </li>
           </ol>
         </section>

@@ -6,6 +6,7 @@ import {
   LogOut,
   MapPin,
   Package,
+  ShieldCheck,
   ShoppingBag,
   Trash2,
   User as UserIcon,
@@ -31,6 +32,8 @@ interface MePageProps {
   user: User | null;
   authReady: boolean;
   isGuest: boolean;
+  isAdmin?: boolean;
+  onOpenAdminDashboard?: () => void;
   onNavigateToSignIn: () => void;
   onNavigateToSignUp: () => void;
   onLoggedOut: () => void;
@@ -48,6 +51,8 @@ export function MePage({
   user,
   authReady,
   isGuest,
+  isAdmin = false,
+  onOpenAdminDashboard,
   onNavigateToSignIn,
   onNavigateToSignUp,
   onLoggedOut,
@@ -329,6 +334,16 @@ export function MePage({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {isAdmin && onOpenAdminDashboard && (
+            <button
+              type="button"
+              onClick={onOpenAdminDashboard}
+              className="h-10 px-4 bg-[#5B21B6] text-white text-xs sm:text-sm font-semibold rounded-lg hover:bg-[#4C1D95] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs border border-[#C9972C]/60"
+            >
+              <ShieldCheck className="w-4 h-4 text-[#FCD34D]" />
+              <span>Admin Dashboard</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleLogOut()}
@@ -502,12 +517,19 @@ export function MePage({
                     </div>
                     <span
                       className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                        order.status === 'Confirmed' ||
                         order.status === 'Confirmed - Preparing for Delivery' ||
+                        order.status === 'Delivered' ||
                         order.status === 'delivered'
-                          ? 'bg-[#ECFDF5] text-[#15803D]'
+                          ? 'bg-[#ECFDF5] text-[#0F766E]'
                           : order.status === 'Payment Not Confirmed' ||
+                            order.status === 'Cancelled' ||
                             order.status === 'cancelled'
                           ? 'bg-[#FDF2F4] text-[#842029]'
+                          : order.status === 'Shipped' ||
+                            order.status === 'dispatched' ||
+                            order.status === 'Processing'
+                          ? 'bg-[#F4EFF8] text-[#5B21B6]'
                           : 'bg-[#FFFBEB] text-[#7C560A]'
                       }`}
                     >

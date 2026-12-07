@@ -56,7 +56,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'name', 'category', 'subCategory', 'sizes', 'priceNgn', 'oldPriceNgn', 'description',
-          'imageUrl', 'inStock', 'featured', 'reviews', 'createdAt', 'updatedAt'
+          'imageUrl', 'inStock', 'stockQty', 'featured', 'reviews', 'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && isValidCategoryName(data.category)
@@ -67,6 +67,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 500
         && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 750000
         && data.inStock is bool
+        && (!('stockQty' in data) || data.stockQty == null || (data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 100000))
         && data.featured is bool
         && (!('reviews' in data) || (data.reviews is list && data.reviews.size() <= 50 && (data.reviews.size() == 0 || isValidProductReview(data.reviews[0]))))
         && data.createdAt is timestamp
@@ -136,6 +137,11 @@ service cloud.firestore {
 
     function isValidOrderStatus(status) {
       return status in [
+        'Pending',
+        'Processing',
+        'Shipped',
+        'Delivered',
+        'Cancelled',
         'Pending Verification',
         'Confirmed - Preparing for Delivery',
         'Payment Not Confirmed',
@@ -230,7 +236,7 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'category', 'subCategory', 'sizes', 'priceNgn', 'oldPriceNgn', 'description',
-            'imageUrl', 'inStock', 'featured', 'reviews', 'updatedAt'
+            'imageUrl', 'inStock', 'stockQty', 'featured', 'reviews', 'updatedAt'
           ])) ||
           (isSignedIn()
             && incoming().diff(existing()).affectedKeys().hasOnly(['reviews', 'updatedAt'])
@@ -311,7 +317,7 @@ service cloud.firestore {
     // Customer profiles (strict PII isolation: owner or verified admin only)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isOwner(userId)
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)

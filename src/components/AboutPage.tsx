@@ -11,6 +11,7 @@ import {
 import {
   DEFAULT_STORE_SETTINGS,
   STORE_CONTACT,
+  type PagesContentConfig,
   type StoreSettings,
 } from '../types';
 import { type ActivePage } from './Header';
@@ -18,11 +19,13 @@ import { type ActivePage } from './Header';
 interface AboutPageProps {
   onNavigate: (page: ActivePage, sectionId?: string) => void;
   storeSettings?: StoreSettings;
+  pageContent?: PagesContentConfig;
 }
 
 export function AboutPage({
   onNavigate,
   storeSettings = DEFAULT_STORE_SETTINGS,
+  pageContent,
 }: AboutPageProps) {
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-12">
@@ -30,16 +33,18 @@ export function AboutPage({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
         <div className="lg:col-span-7 space-y-4">
           <p className="text-xs uppercase tracking-[0.18em] text-[#9A6E15] font-semibold">
-            Our Story · {storeSettings.tagline}
+            {pageContent?.aboutHeroEyebrow || `Our Story · ${storeSettings.tagline}`}
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#1E122B] leading-tight">
-            About {storeSettings.brandName}
+            {pageContent?.aboutHeading || `About ${storeSettings.brandName}`}
           </h1>
           <p className="text-base text-[#57486B] leading-relaxed">
-            Founded in Lagos State, Nigeria, {storeSettings.brandName} was built with one clear promise: to give individuals, families, and businesses a dependable one-stop destination where quality meets honest, everyday prices. From our physical store at {storeSettings.address} to doorsteps across Lagos, Ogun, Oyo, Abuja, Port Harcourt, and every Nigerian state, we help shoppers save time by bringing essential home supplies, fashion, food items, groceries, and toiletries together under one roof.
+            {pageContent?.aboutParagraph1 ||
+              `Founded in Lagos State, Nigeria, ${storeSettings.brandName} was built with one clear promise: to give individuals, families, and businesses a dependable one-stop destination where quality meets honest, everyday prices. From our physical store at ${storeSettings.address} to doorsteps across Lagos, Ogun, Oyo, Abuja, Port Harcourt, and every Nigerian state, we help shoppers save time by bringing essential home supplies, fashion, food items, groceries, and toiletries together under one roof.`}
           </p>
           <p className="text-base text-[#57486B] leading-relaxed">
-            Our journey started from a real frustration shared by busy Nigerians: having to visit four different markets just to pick up stone-free rice, pure groundnut oil, reliable kitchen flasks, bath toiletries, and a crisp handbag or outfit for the weekend. We set out to bridge that gap with curated, genuinely inspected products priced transparently in Naira (₦), backed by responsive human support on phone and WhatsApp.
+            {pageContent?.aboutParagraph2 ||
+              'Our journey started from a real frustration shared by busy Nigerians: having to visit four different markets just to pick up stone-free rice, pure groundnut oil, reliable kitchen flasks, bath toiletries, and a crisp handbag or outfit for the weekend. We set out to bridge that gap with curated, genuinely inspected products priced transparently in Naira (₦), backed by responsive human support on phone and WhatsApp.'}
           </p>
           <div className="pt-2 flex flex-wrap items-center gap-3">
             <button

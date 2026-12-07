@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Lock, X } from 'lucide-react';
 import { AboutPage } from './components/AboutPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BlogPage } from './components/BlogPage';
@@ -25,7 +25,7 @@ import { SignInPage } from './components/SignInPage';
 import { SignUpPage } from './components/SignUpPage';
 import { WhatsAppIcon } from './components/SocialIcons';
 import { WelcomeModal } from './components/WelcomeModal';
-import { BLOG_POSTS } from './data/blogPosts';
+import { type BlogPost } from './data/blogPosts';
 import { INITIAL_PRODUCTS } from './data/initialProducts';
 import {
   addProductReviewInStore,
@@ -35,7 +35,6 @@ import {
   fetchStoreCategories,
   fetchStoreSettings,
   generateSafeId,
-  isVerifiedAdmin,
   removeProductFromWishlist,
   saveProductToWishlist,
   signOutAdmin,
@@ -49,20 +48,29 @@ import {
   signOutLocalAccount,
 } from './lib/localAuth';
 import {
+  loadBannersConfig,
+  loadBlogPosts,
+  loadPagesContent,
+} from './lib/storeContent';
+import {
   DEFAULT_CATEGORY_SHOWCASE,
   DEFAULT_STORE_SETTINGS,
   isFashionCategoryName,
   isNativeWearProduct,
   STORE_CONTACT,
+  type BannersConfig,
   type CartItem,
   type CategoryShowcaseItem,
   type FashionSubCategory,
+  type PagesContentConfig,
   type Product,
   type ProductCategory,
   type ProductReview,
   type SavedItem,
   type StoreSettings,
 } from './types';
+
+const ADMIN_EMAIL = 'gitvarieties@gmail.com';
 
 const LOCAL_REVIEWS_KEY = 'git_varieties_product_reviews';
 
@@ -193,6 +201,8 @@ function StorefrontApp() {
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [accessDeniedMsg, setAccessDeniedMsg] = useState<string | null>(null);
   const [isGuest, setIsGuest] = useState(false);
 
   const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
@@ -208,6 +218,13 @@ function StorefrontApp() {
   >(() => getLocalCategoriesOverride());
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(
     () => getLocalSettingsOverride() ?? DEFAULT_STORE_SETTINGS
+  );
+  const [bannersConfig, setBannersConfig] = useState<BannersConfig>(() =>
+    loadBannersConfig()
+  );
+  const [blogPosts, setBlogPosts] = useState<BlogPost[]>(() => loadBlogPosts());
+  const [pagesContent, setPagesContent] = useState<PagesContentConfig>(() =>
+    loadPagesContent()
   );
   const [catalogLoading, setCatalogLoading] = useState(true);
 
@@ -261,6 +278,14 @@ function StorefrontApp() {
 
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
+      if (
+        firebaseUser?.email &&
+        firebaseUser.email.toLowerCase().trim() === ADMIN_EMAIL
+      ) {
+        setIsAdmin(true);
+      } else {
+        setIsAdmin(false);
+      }
       setAuthReady(true);
       if (firebaseUser) {
         setIsGuest(false);
@@ -298,7 +323,7 @@ function StorefrontApp() {
     const brand = storeSettings.brandName || STORE_CONTACT.brandName;
     if (activePage === 'blog') {
       const post = activeBlogSlug
-        ? BLOG_POSTS.find((p) => p.slug === activeBlogSlug)
+        ? blogPosts.find((p) => p.slug === activeBlogSlug)
         : null;
       document.title = post
         ? `${post.title} | ${brand}`
@@ -322,7 +347,7 @@ function StorefrontApp() {
     } else if (activePage === 'me') {
       document.title = `My Account | ${brand}`;
     } else if (activePage === 'admin') {
-      document.title = `Store Admin | ${brand}`;
+      document.title = `Admin Dashboard | ${brand}`;
     } else if (activeHomeSection === 'shop') {
       document.title = `Shop All Products | ${brand}`;
     } else {
@@ -332,14 +357,24 @@ function StorefrontApp() {
     activePage,
     activeBlogSlug,
     activeHomeSection,
+    blogPosts,
     storeSettings.brandName,
     storeSettings.tagline,
   ]);
 
   // Redirect logged-in users away from /signin or /signup to Home,
-  // and logged-out non-guest users accessing /me directly to /signin.
+  // logged-out non-guest users accessing /me directly to /signin,
+  // and non-admin users accessing /admin to Home with "Access denied".
   useEffect(() => {
     if (!authReady) return;
+    if (activePage === 'admin' && !isAdmin) {
+      setAccessDeniedMsg('Access denied');
+      window.history.replaceState({}, '', '/');
+      setActivePage('home');
+      setActiveHomeSection('home');
+      setActiveBottomTab('home');
+      return;
+    }
     if (user && (activePage === 'signin' || activePage === 'signup')) {
       window.history.replaceState({}, '', '/');
       setActivePage('home');
@@ -350,7 +385,7 @@ function StorefrontApp() {
       setActivePage('signin');
       setActiveBottomTab('me');
     }
-  }, [authReady, user, isGuest, activePage]);
+  }, [authReady, user, isAdmin, isGuest, activePage]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -485,8 +520,6 @@ function StorefrontApp() {
     [savedItems]
   );
 
-  const isAdminSession = isVerifiedAdmin(user);
-
   const handleToggleSaveProduct = async (product: Product) => {
     const exists = savedIds.has(product.id);
     if (exists) {
@@ -613,7 +646,10 @@ function StorefrontApp() {
 
   const handleNavigate = (page: ActivePage, sectionId?: string) => {
     let targetPage: ActivePage = page;
-    if (page === 'me' && !user && !isGuest) {
+    if (page === 'admin' && !isAdmin) {
+      setAccessDeniedMsg('Access denied');
+      targetPage = 'home';
+    } else if (page === 'me' && !user && !isGuest) {
       targetPage = 'signin';
     } else if ((page === 'signin' || page === 'signup') && user) {
       targetPage = 'home';
@@ -684,6 +720,7 @@ function StorefrontApp() {
   const handleAdminLogout = async () => {
     signOutLocalAccount();
     setIsGuest(false);
+    setIsAdmin(false);
     if (user) {
       await signOutAdmin();
     }
@@ -691,14 +728,14 @@ function StorefrontApp() {
   };
 
   const handleProductsChanged = (nextProducts: Product[]) => {
-    if (isVerifiedAdmin(user)) {
+    if (isAdmin) {
       setFirestoreProducts(nextProducts);
     }
     setLocalProductsOverride(nextProducts);
   };
 
   const handleCategoriesChanged = (nextCategories: CategoryShowcaseItem[]) => {
-    if (isVerifiedAdmin(user)) {
+    if (isAdmin) {
       setFirestoreCategories(nextCategories);
     }
     setLocalCategoriesOverride(nextCategories);
@@ -736,27 +773,58 @@ function StorefrontApp() {
       />
 
       <main className="flex-1">
-        {activePage === 'admin' || (activePage === 'me' && isAdminSession) ? (
+        {accessDeniedMsg && activePage === 'home' && (
+          <div
+            role="alert"
+            className="bg-[#FDF2F4] border-b border-[#F5C2C7] text-[#842029]"
+          >
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3 text-sm font-semibold">
+              <span className="inline-flex items-center gap-2">
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>{accessDeniedMsg} — Admin access is restricted.</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAccessDeniedMsg(null)}
+                className="p-1 rounded-md hover:bg-[#FADBD8] cursor-pointer"
+                aria-label="Dismiss access denied notice"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activePage === 'admin' ? (
           <AdminDashboard
             user={user}
-            localUser={null}
+            isAdmin={isAdmin}
             authReady={authReady}
             activeProducts={rawProducts}
             usingStarterCatalog={usingStarterCatalog}
             categories={activeCategories}
             usingDefaultCategories={usingDefaultCategories}
             storeSettings={storeSettings}
+            bannersConfig={bannersConfig}
+            blogPosts={blogPosts}
+            pagesContent={pagesContent}
             onProductsChanged={handleProductsChanged}
             onCategoriesChanged={handleCategoriesChanged}
             onSettingsChanged={setStoreSettings}
+            onBannersChanged={setBannersConfig}
+            onBlogPostsChanged={setBlogPosts}
+            onPagesContentChanged={setPagesContent}
             onRefreshAll={refreshStoreData}
             onLogout={handleAdminLogout}
+            onBackToStore={() => handleNavigate('home')}
           />
         ) : activePage === 'signin' ? (
           <SignInPage
             onNavigateToSignUp={() => handleNavigate('signup')}
             onAuthSuccess={() => {
               setIsGuest(false);
+              const currentEmail = auth.currentUser?.email?.toLowerCase().trim() || '';
+              setIsAdmin(currentEmail === ADMIN_EMAIL);
               window.history.pushState({}, '', '/');
               setActivePage('home');
               setActiveBottomTab('home');
@@ -775,6 +843,8 @@ function StorefrontApp() {
             onNavigateToSignIn={() => handleNavigate('signin')}
             onAuthSuccess={() => {
               setIsGuest(false);
+              const currentEmail = auth.currentUser?.email?.toLowerCase().trim() || '';
+              setIsAdmin(currentEmail === ADMIN_EMAIL);
               window.history.pushState({}, '', '/');
               setActivePage('home');
               setActiveBottomTab('home');
@@ -792,39 +862,47 @@ function StorefrontApp() {
           <AboutPage
             onNavigate={handleNavigate}
             storeSettings={storeSettings}
+            pageContent={pagesContent}
           />
         ) : activePage === 'blog' ? (
           <BlogPage
             initialSlug={activeBlogSlug}
             onSelectPostSlug={handleOpenBlogSlug}
             onNavigate={handleNavigate}
+            blogPosts={blogPosts}
           />
         ) : activePage === 'privacy' || activePage === 'cookies' ? (
           <PrivacyPolicyPage
             onNavigate={handleNavigate}
             storeSettings={storeSettings}
             focusCookies={activePage === 'cookies'}
+            pageContent={pagesContent}
           />
         ) : activePage === 'terms' ? (
           <TermsPage
             onNavigate={handleNavigate}
             storeSettings={storeSettings}
+            pageContent={pagesContent}
           />
         ) : activePage === 'shipping' ? (
           <ShippingReturnsPage
             onNavigate={handleNavigate}
             storeSettings={storeSettings}
+            pageContent={pagesContent}
           />
         ) : activePage === 'contact' ? (
           <ContactUsPage
             onBackToShop={() => handleNavigate('home', 'catalog')}
             storeSettings={storeSettings}
+            pageContent={pagesContent}
           />
         ) : activePage === 'me' ? (
           <MePage
             user={user}
             authReady={authReady}
             isGuest={isGuest}
+            isAdmin={isAdmin}
+            onOpenAdminDashboard={() => handleNavigate('admin')}
             onNavigateToSignIn={() => {
               setIsGuest(false);
               handleNavigate('signin');
@@ -835,6 +913,7 @@ function StorefrontApp() {
             }}
             onLoggedOut={() => {
               setIsGuest(false);
+              setIsAdmin(false);
               handleNavigate('signin');
             }}
             savedItems={savedItems}
@@ -855,7 +934,7 @@ function StorefrontApp() {
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-12 items-center">
                   <div className="order-2 lg:order-1 lg:col-span-6 flex flex-col justify-center">
                     <p className="text-xs uppercase tracking-[0.18em] text-[#9A6E15] font-semibold mb-3">
-                      {storeSettings.brandName} · Lagos, Nigeria · {storeSettings.tagline}
+                      {bannersConfig.heroEyebrow}
                     </p>
                     <h1
                       className="font-display font-semibold text-[#1E122B] leading-[1.12] tracking-tight mb-4"
@@ -864,10 +943,10 @@ function StorefrontApp() {
                         textWrap: 'balance',
                       }}
                     >
-                      Essentials, Fashion, Food Items &amp; More
+                      {bannersConfig.heroTitle}
                     </h1>
                     <p className="text-base text-[#57486B] leading-relaxed max-w-xl mb-7">
-                      Your one-stop store delivering nationwide across Nigeria for Household Essentials, Fashion (Bags, Handbags, Clothes, T-shirts, Sneakers, Heels &amp; Gowns), Food Items, Grocery, and Toiletries.
+                      {bannersConfig.heroSubtitle}
                     </p>
 
                     <div className="flex flex-wrap items-center gap-3.5">
@@ -875,7 +954,7 @@ function StorefrontApp() {
                         href="#catalog"
                         className="h-11 px-6 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] inline-flex items-center gap-2 transition-colors whitespace-nowrap"
                       >
-                        <span>Shop Collection</span>
+                        <span>{bannersConfig.heroPrimaryButtonText}</span>
                         <ArrowRight className="w-4 h-4" aria-hidden="true" />
                       </a>
 
@@ -894,7 +973,7 @@ function StorefrontApp() {
                   <div className="order-1 lg:order-2 lg:col-span-6 flex justify-center lg:justify-end">
                     <div className="w-full max-w-[460px] aspect-square rounded-2xl overflow-hidden border border-[#E8DFF0] shadow-md bg-[#FAF8FB]">
                       <img
-                        src={STORE_CONTACT.heroImagePath}
+                        src={bannersConfig.heroImageUrl || STORE_CONTACT.heroImagePath}
                         alt={`${storeSettings.brandName} Flyer Banner`}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover block"
@@ -1198,6 +1277,7 @@ function StorefrontApp() {
               onNavigate={handleNavigate}
               onOpenBlogSlug={handleOpenBlogSlug}
               storeSettings={storeSettings}
+              blogPosts={blogPosts}
             />
           </>
         )}
@@ -1233,6 +1313,7 @@ function StorefrontApp() {
 
       <WelcomeModal
         isOpen={showWelcome}
+        bannersConfig={bannersConfig}
         onClose={() => {
           setPopupClosed(true);
         }}

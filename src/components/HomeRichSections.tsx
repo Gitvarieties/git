@@ -10,7 +10,7 @@ import {
   Star,
   Truck,
 } from 'lucide-react';
-import { BLOG_POSTS } from '../data/blogPosts';
+import { BLOG_POSTS, type BlogPost } from '../data/blogPosts';
 import { DEFAULT_STORE_SETTINGS, type StoreSettings } from '../types';
 import { type ActivePage } from './Header';
 
@@ -18,6 +18,7 @@ interface HomeRichSectionsProps {
   onNavigate: (page: ActivePage, sectionId?: string) => void;
   onOpenBlogSlug: (slug: string) => void;
   storeSettings?: StoreSettings;
+  blogPosts?: BlogPost[];
 }
 
 const CUSTOMER_TESTIMONIALS = [
@@ -84,9 +85,10 @@ export function HomeRichSections({
   onNavigate,
   onOpenBlogSlug,
   storeSettings = DEFAULT_STORE_SETTINGS,
+  blogPosts = BLOG_POSTS,
 }: HomeRichSectionsProps) {
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
-  const featuredPosts = BLOG_POSTS.slice(0, 3);
+  const featuredPosts = blogPosts.slice(0, 3);
 
   return (
     <>
@@ -249,7 +251,7 @@ export function HomeRichSections({
               onClick={() => onNavigate('blog')}
               className="self-start sm:self-auto text-sm font-semibold text-[#5B21B6] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <span>View All 5 Articles</span>
+              <span>View All {blogPosts.length} Articles</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

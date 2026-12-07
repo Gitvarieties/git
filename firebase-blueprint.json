@@ -53,6 +53,10 @@
           "type": "boolean",
           "description": "Whether the product is currently available"
         },
+        "stockQty": {
+          "type": "number",
+          "description": "Optional unit stock count (0 to 100000)"
+        },
         "featured": {
           "type": "boolean",
           "description": "Whether to highlight in featured collection"
@@ -327,6 +331,11 @@
         "status": {
           "type": "string",
           "enum": [
+            "Pending",
+            "Processing",
+            "Shipped",
+            "Delivered",
+            "Cancelled",
             "Pending Verification",
             "Confirmed - Preparing for Delivery",
             "Payment Not Confirmed",

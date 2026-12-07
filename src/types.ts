@@ -120,6 +120,7 @@ export interface Product {
   description: string;
   imageUrl: string;
   inStock: boolean;
+  stockQty?: number;
   featured: boolean;
   isStarterPlaceholder?: boolean;
   reviews?: ProductReview[];
@@ -215,12 +216,46 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
 };
 
 export type OrderStatus =
+  | 'Pending'
+  | 'Confirmed'
+  | 'Processing'
+  | 'Shipped'
+  | 'Delivered'
+  | 'Cancelled'
   | 'Pending Verification'
   | 'Confirmed - Preparing for Delivery'
   | 'Payment Not Confirmed'
   | 'dispatched'
   | 'delivered'
   | 'cancelled';
+
+export interface BannersConfig {
+  heroEyebrow: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  heroPrimaryButtonText: string;
+  heroImageUrl: string;
+  popupImageUrl: string;
+  popupFallbackTitle: string;
+  popupFallbackSubtitle: string;
+  popupButtonText: string;
+}
+
+export interface PagesContentConfig {
+  aboutHeroEyebrow: string;
+  aboutHeading: string;
+  aboutParagraph1: string;
+  aboutParagraph2: string;
+  contactHeading: string;
+  contactIntro: string;
+  contactWeekdayHours: string;
+  contactSaturdayHours: string;
+  privacyUpdatedLabel: string;
+  privacyIntroNote: string;
+  termsUpdatedLabel: string;
+  shippingSubtitle: string;
+  shippingReturnsNote: string;
+}
 
 export interface OrderItem {
   productId: string;
@@ -236,6 +271,7 @@ export interface Order {
   customerId: string;
   customerName: string;
   customerPhone: string;
+  customerEmail?: string;
   state: string;
   deliveryAddress: string;
   deliveryLocation: DeliveryLocation;
@@ -256,6 +292,19 @@ export interface UserProfile {
   name: string;
   phone: string;
   email: string;
+  createdAt?: Date;
+}
+
+export interface AdminCustomerRecord {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  totalOrders: number;
+  totalSpentNgn: number;
+  lastOrderDate?: Date;
+  state?: string;
+  orders: Order[];
 }
 
 export interface LocalAccount {
