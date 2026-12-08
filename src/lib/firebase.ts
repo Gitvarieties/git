@@ -22,6 +22,7 @@ import {
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -1009,6 +1010,7 @@ export async function submitCustomerOrder(
       receiptFileName,
       hasConfirmedTransfer: true,
       status: 'Pending Verification',
+      adminSeen: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1031,6 +1033,7 @@ export async function submitCustomerOrder(
       receiptFileName,
       hasConfirmedTransfer: true,
       status: 'Pending Verification',
+      adminSeen: false,
       createdAt: new Date(),
     };
   } catch (error) {
@@ -1062,6 +1065,7 @@ function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
     receiptFileName: String(data.receiptFileName ?? ''),
     hasConfirmedTransfer: Boolean(data.hasConfirmedTransfer ?? true),
     status: (data.status as OrderStatus) ?? 'Pending Verification',
+    adminSeen: typeof data.adminSeen === 'boolean' ? data.adminSeen : undefined,
     createdAt: ts && typeof ts.toDate === 'function' ? ts.toDate() : undefined,
   };
 }
@@ -1126,11 +1130,67 @@ export async function updateOrderStatusInStore(
   try {
     await updateDoc(orderRef, {
       status,
+      adminSeen: true,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function markOrderSeenInStore(orderId: string): Promise<void> {
+  const safeId = orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `orders/${safeId}`;
+  const orderRef = doc(db, 'orders', safeId);
+
+  let existsInCloud = false;
+  try {
+    const snap = await getDoc(orderRef);
+    existsInCloud = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!existsInCloud) {
+    return;
+  }
+
+  try {
+    await updateDoc(orderRef, {
+      adminSeen: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeToAdminOrders(
+  onOrders: (orders: Order[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'orders';
+  const q = query(
+    collection(db, path),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const mapped = snapshot.docs.map((docSnap) =>
+        mapOrderDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+      );
+      onOrders(mapped);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
 }
 
 export async function fetchAllCustomersFromStore(): Promise<UserProfile[]> {

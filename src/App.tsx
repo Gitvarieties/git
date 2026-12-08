@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Lock, X } from 'lucide-react';
+import { BellRing, Lock, X } from 'lucide-react';
 import { AboutPage } from './components/AboutPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BlogPage } from './components/BlogPage';
@@ -26,7 +26,7 @@ import { SignInPage } from './components/SignInPage';
 import { SignUpPage } from './components/SignUpPage';
 import { WelcomeModal } from './components/WelcomeModal';
 import { type BlogPost } from './data/blogPosts';
-import { INITIAL_PRODUCTS } from './data/initialProducts';
+import { formatNaira, INITIAL_PRODUCTS } from './data/initialProducts';
 import {
   addProductReviewInStore,
   auth,
@@ -38,15 +38,25 @@ import {
   removeProductFromWishlist,
   saveProductToWishlist,
   signOutAdmin,
+  subscribeToAdminOrders,
   testConnection,
 } from './lib/firebase';
 import {
+  getAllLocalOrders,
   getLocalCatalogOverride,
   getLocalCategoriesOverride,
   getLocalSettingsOverride,
   saveLocalOrderHistory,
   signOutLocalAccount,
 } from './lib/localAuth';
+import {
+  getSeenOrderIds,
+  isOrderNewForAdmin,
+  NEW_ORDER_EVENT_NAME,
+  playOrderAlertSound,
+  SEEN_ORDERS_UPDATED_EVENT,
+  triggerBrowserOrderNotification,
+} from './lib/orderNotifications';
 import {
   loadBannersConfig,
   loadBlogPosts,
@@ -65,6 +75,7 @@ import {
   type CartItem,
   type CategoryShowcaseItem,
   type FashionSubCategory,
+  type Order,
   type PagesContentConfig,
   type Product,
   type ProductCategory,
@@ -278,6 +289,103 @@ function StorefrontApp() {
   });
 
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [adminNewOrdersCount, setAdminNewOrdersCount] = useState<number>(0);
+  const [floatingAdminOrderAlert, setFloatingAdminOrderAlert] =
+    useState<Order | null>(null);
+  const [focusAdminOrderId, setFocusAdminOrderId] = useState<string | null>(
+    null
+  );
+  const knownGlobalOrderIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setAdminNewOrdersCount(0);
+      setFloatingAdminOrderAlert(null);
+      knownGlobalOrderIdsRef.current = null;
+      return;
+    }
+
+    const computeMergedAndNotify = (cloudOrders: Order[], allowAlert: boolean) => {
+      const localOrders = getAllLocalOrders();
+      const cloudIds = new Set(cloudOrders.map((o) => o.id));
+      const merged = [
+        ...cloudOrders,
+        ...localOrders.filter((o) => !cloudIds.has(o.id)),
+      ];
+      const seenIds = getSeenOrderIds();
+      const unseen = merged.filter((o) => isOrderNewForAdmin(o, seenIds));
+      setAdminNewOrdersCount(unseen.length);
+
+      if (allowAlert && knownGlobalOrderIdsRef.current !== null) {
+        const freshOrder = unseen.find(
+          (o) => !knownGlobalOrderIdsRef.current!.has(o.id)
+        );
+        if (freshOrder && activePage !== 'admin') {
+          playOrderAlertSound();
+          setFloatingAdminOrderAlert(freshOrder);
+          triggerBrowserOrderNotification(freshOrder, () => {
+            setFocusAdminOrderId(freshOrder.id);
+            setFloatingAdminOrderAlert(null);
+            window.history.pushState({}, '', '/admin');
+            setActivePage('admin');
+          });
+        }
+      }
+      knownGlobalOrderIdsRef.current = new Set(merged.map((o) => o.id));
+    };
+
+    computeMergedAndNotify([], false);
+
+    const onLocalOrder = (e: Event) => {
+      const order = (e as CustomEvent<Order>).detail;
+      if (!order) return;
+      if (knownGlobalOrderIdsRef.current) {
+        knownGlobalOrderIdsRef.current.add(order.id);
+      }
+      computeMergedAndNotify([order], false);
+      if (activePage !== 'admin') {
+        playOrderAlertSound();
+        setFloatingAdminOrderAlert(order);
+        triggerBrowserOrderNotification(order, () => {
+          setFocusAdminOrderId(order.id);
+          setFloatingAdminOrderAlert(null);
+          window.history.pushState({}, '', '/admin');
+          setActivePage('admin');
+        });
+      }
+    };
+
+    const onSeenUpdated = () => {
+      computeMergedAndNotify([], false);
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (
+        e.key === 'git_varieties_local_orders' ||
+        e.key === 'git_varieties_seen_order_ids'
+      ) {
+        computeMergedAndNotify([], e.key === 'git_varieties_local_orders');
+      }
+    };
+
+    window.addEventListener(NEW_ORDER_EVENT_NAME, onLocalOrder);
+    window.addEventListener(SEEN_ORDERS_UPDATED_EVENT, onSeenUpdated);
+    window.addEventListener('storage', onStorage);
+
+    let unsubscribeCloud: (() => void) | undefined;
+    if (user?.emailVerified && activePage !== 'admin') {
+      unsubscribeCloud = subscribeToAdminOrders((cloudOrders) => {
+        computeMergedAndNotify(cloudOrders, true);
+      });
+    }
+
+    return () => {
+      window.removeEventListener(NEW_ORDER_EVENT_NAME, onLocalOrder);
+      window.removeEventListener(SEEN_ORDERS_UPDATED_EVENT, onSeenUpdated);
+      window.removeEventListener('storage', onStorage);
+      unsubscribeCloud?.();
+    };
+  }, [isAdmin, user?.emailVerified, activePage]);
 
   const refreshStoreData = async () => {
     setCatalogLoading(true);
@@ -877,6 +985,9 @@ function StorefrontApp() {
             onRefreshAll={refreshStoreData}
             onLogout={handleAdminLogout}
             onBackToStore={() => handleNavigate('home')}
+            initialFocusOrderId={focusAdminOrderId}
+            onClearFocusOrder={() => setFocusAdminOrderId(null)}
+            onNewOrdersCountChange={setAdminNewOrdersCount}
           />
         ) : activePage === 'signin' ? (
           <SignInPage
@@ -962,6 +1073,7 @@ function StorefrontApp() {
             authReady={authReady}
             isGuest={isGuest}
             isAdmin={isAdmin}
+            newOrdersCount={adminNewOrdersCount}
             onOpenAdminDashboard={() => handleNavigate('admin')}
             onNavigateToSignIn={() => {
               setIsGuest(false);
@@ -1387,6 +1499,65 @@ function StorefrontApp() {
         defaultCustomerName={user?.displayName || ''}
         storeSettings={storeSettings}
       />
+
+      {isAdmin && activePage !== 'admin' && floatingAdminOrderAlert && (
+        <div
+          className="fixed top-20 right-4 z-50 w-[92vw] max-w-sm bg-white border-2 border-[#DC2626] rounded-2xl shadow-2xl p-4 space-y-3"
+          role="alertdialog"
+          aria-live="assertive"
+          aria-label="New customer order admin notification"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-full bg-[#DC2626] text-white inline-flex items-center justify-center shrink-0 animate-pulse">
+                <BellRing className="w-4 h-4" />
+              </span>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#DC2626]">
+                  New Order Alert
+                </p>
+                <p className="font-display text-base font-bold text-[#1E122B]">
+                  {floatingAdminOrderAlert.orderNumber} ·{' '}
+                  {formatNaira(floatingAdminOrderAlert.totalNgn)}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFloatingAdminOrderAlert(null)}
+              className="w-7 h-7 rounded-lg border border-[#E8DFF0] inline-flex items-center justify-center text-[#57486B] hover:bg-[#F4EFF8] cursor-pointer"
+              aria-label="Dismiss order alert"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="text-xs text-[#4A3B5C]">
+            <strong>{floatingAdminOrderAlert.customerName}</strong> (
+            {floatingAdminOrderAlert.customerPhone}) placed an order for{' '}
+            {floatingAdminOrderAlert.items.length} item(s).
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFocusAdminOrderId(floatingAdminOrderAlert.id);
+                setFloatingAdminOrderAlert(null);
+                handleNavigate('admin');
+              }}
+              className="flex-1 h-9 px-3 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] cursor-pointer"
+            >
+              View Full Order
+            </button>
+            <button
+              type="button"
+              onClick={() => setFloatingAdminOrderAlert(null)}
+              className="h-9 px-3 rounded-lg border border-[#D4C3E8] text-xs font-medium text-[#57486B] hover:bg-[#F4EFF8] cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

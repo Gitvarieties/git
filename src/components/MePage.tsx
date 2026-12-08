@@ -33,6 +33,7 @@ interface MePageProps {
   authReady: boolean;
   isGuest: boolean;
   isAdmin?: boolean;
+  newOrdersCount?: number;
   onOpenAdminDashboard?: () => void;
   onNavigateToSignIn: () => void;
   onNavigateToSignUp: () => void;
@@ -52,6 +53,7 @@ export function MePage({
   authReady,
   isGuest,
   isAdmin = false,
+  newOrdersCount = 0,
   onOpenAdminDashboard,
   onNavigateToSignIn,
   onNavigateToSignUp,
@@ -342,6 +344,11 @@ export function MePage({
             >
               <ShieldCheck className="w-4 h-4 text-[#FCD34D]" />
               <span>Admin Dashboard</span>
+              {newOrdersCount > 0 && (
+                <span className="ml-1 px-1.5 py-0.5 text-[11px] font-bold rounded-full bg-[#DC2626] text-white tabular-nums">
+                  {newOrdersCount}
+                </span>
+              )}
             </button>
           )}
           <button

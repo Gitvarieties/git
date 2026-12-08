@@ -18,6 +18,10 @@ import {
 import { formatNaira } from '../data/initialProducts';
 import { submitCustomerOrder } from '../lib/firebase';
 import {
+  broadcastNewOrderEvent,
+  sendAdminOrderEmail,
+} from '../lib/orderNotifications';
+import {
   DEFAULT_STORE_SETTINGS,
   type CartItem,
   type DeliveryLocation,
@@ -251,6 +255,8 @@ export function CartDrawer({
       setStep('confirmed');
       onClearCart();
       onOrderCreated?.(order);
+      void sendAdminOrderEmail(order, storeSettings);
+      broadcastNewOrderEvent(order);
       setCustomerName('');
       setCustomerPhone('');
       setDeliveryAddress('');

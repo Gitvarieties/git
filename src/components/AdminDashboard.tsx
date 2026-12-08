@@ -4,8 +4,11 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowRightLeft,
+  Bell,
+  BellRing,
   BookOpen,
   Check,
+  CheckCheck,
   DollarSign,
   Download,
   Edit3,
@@ -28,6 +31,7 @@ import {
   Trash2,
   Upload,
   Users,
+  Volume2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -44,12 +48,14 @@ import {
   fetchAllCustomersFromStore,
   fetchAllOrders,
   generateSafeId,
+  markOrderSeenInStore,
   renameCategoryInProductsInStore,
   saveStoreSettingsToStore,
   seedDefaultCategoriesToStore,
   seedStarterCatalog,
   sendVerificationToUser,
   signInWithGoogleAccount,
+  subscribeToAdminOrders,
   updateOrderStatusInStore,
   updateProductInStore,
   upsertCategoryInStore,
@@ -59,11 +65,23 @@ import { compressImageToDataUrl } from '../lib/imageUtils';
 import {
   getAllLocalOrders,
   getLocalAccounts,
+  markLocalOrderSeen,
   saveLocalCatalogOverride,
   saveLocalCategoriesOverride,
   saveLocalSettingsOverride,
   updateLocalOrderStatus,
 } from '../lib/localAuth';
+import {
+  getSeenOrderIds,
+  isOrderNewForAdmin,
+  markOrderIdSeenLocal,
+  markOrderIdsSeenLocal,
+  NEW_ORDER_EVENT_NAME,
+  playOrderAlertSound,
+  requestBrowserOrderNotificationsPermission,
+  SEEN_ORDERS_UPDATED_EVENT,
+  triggerBrowserOrderNotification,
+} from '../lib/orderNotifications';
 import {
   DEFAULT_BANNERS_CONFIG,
   DEFAULT_PAGES_CONTENT,
@@ -110,6 +128,9 @@ interface AdminDashboardProps {
   onRefreshAll: () => Promise<void>;
   onLogout: () => Promise<void>;
   onBackToStore?: () => void;
+  initialFocusOrderId?: string | null;
+  onClearFocusOrder?: () => void;
+  onNewOrdersCountChange?: (count: number) => void;
 }
 
 type AdminTab =
@@ -260,6 +281,9 @@ export function AdminDashboard({
   onRefreshAll,
   onLogout,
   onBackToStore,
+  initialFocusOrderId = null,
+  onClearFocusOrder,
+  onNewOrdersCountChange,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('products');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -308,6 +332,20 @@ export function AdminDashboard({
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('All');
+  const [orderReadFilter, setOrderReadFilter] = useState<'all' | 'new' | 'seen'>(
+    'all'
+  );
+  const [seenOrderIds, setSeenOrderIds] = useState<Set<string>>(() =>
+    getSeenOrderIds()
+  );
+  const [liveAlertOrder, setLiveAlertOrder] = useState<Order | null>(null);
+  const [browserAlertPerm, setBrowserAlertPerm] =
+    useState<NotificationPermission>(() =>
+      typeof window !== 'undefined' && 'Notification' in window
+        ? Notification.permission
+        : 'default'
+    );
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [selectedOrderDetail, setSelectedOrderDetail] = useState<Order | null>(
     null
@@ -425,6 +463,26 @@ export function AdminDashboard({
 
   const hasCloudAdminAccess = hasFrontendAdminAccess && cloudVerified;
 
+  const mergeOrdersWithLocalAndSeen = (cloudOrders: Order[]): Order[] => {
+    const localOrders = getAllLocalOrders();
+    const statusOverrides = loadOrderStatusOverrides();
+    const currentSeen = getSeenOrderIds();
+    const cloudIdSet = new Set(cloudOrders.map((o) => o.id));
+    const merged = [
+      ...cloudOrders,
+      ...localOrders.filter((o) => !cloudIdSet.has(o.id)),
+    ];
+    return merged.map((o) => {
+      const overridden = statusOverrides[o.id];
+      const markedSeen = o.adminSeen === true || currentSeen.has(o.id);
+      return {
+        ...o,
+        status: overridden ?? normalizePipelineStatus(o.status),
+        adminSeen: markedSeen ? true : o.adminSeen,
+      };
+    });
+  };
+
   const loadOrdersAndCustomers = async (verifiedOverride?: boolean) => {
     if (!hasFrontendAdminAccess) return;
     const canQueryCloud =
@@ -434,21 +492,14 @@ export function AdminDashboard({
 
     setOrdersLoading(true);
     setCustomersLoading(true);
-    const localOrders = getAllLocalOrders();
-    const statusOverrides = loadOrderStatusOverrides();
-
-    const applyStatusOverrides = (list: Order[]): Order[] =>
-      list.map((o) => {
-        const overridden = statusOverrides[o.id];
-        return {
-          ...o,
-          status: overridden ?? normalizePipelineStatus(o.status),
-        };
-      });
 
     try {
       if (!canQueryCloud) {
-        setOrders(applyStatusOverrides(localOrders));
+        const localMerged = mergeOrdersWithLocalAndSeen([]);
+        setOrders(localMerged);
+        if (knownOrderIdsRef.current === null) {
+          knownOrderIdsRef.current = new Set(localMerged.map((o) => o.id));
+        }
         return;
       }
 
@@ -458,15 +509,17 @@ export function AdminDashboard({
       ]);
 
       if (ordersRes.status === 'fulfilled') {
-        const cloudOrders = ordersRes.value;
-        const seen = new Set(cloudOrders.map((o) => o.id));
-        const merged = [
-          ...cloudOrders,
-          ...localOrders.filter((o) => !seen.has(o.id)),
-        ];
-        setOrders(applyStatusOverrides(merged));
+        const merged = mergeOrdersWithLocalAndSeen(ordersRes.value);
+        setOrders(merged);
+        if (knownOrderIdsRef.current === null) {
+          knownOrderIdsRef.current = new Set(merged.map((o) => o.id));
+        }
       } else {
-        setOrders(applyStatusOverrides(localOrders));
+        const localMerged = mergeOrdersWithLocalAndSeen([]);
+        setOrders(localMerged);
+        if (knownOrderIdsRef.current === null) {
+          knownOrderIdsRef.current = new Set(localMerged.map((o) => o.id));
+        }
       }
 
       if (customersRes.status === 'fulfilled') {
@@ -483,6 +536,156 @@ export function AdminDashboard({
       void loadOrdersAndCustomers();
     }
   }, [hasFrontendAdminAccess, hasCloudAdminAccess, user?.uid]);
+
+  const handleMarkOrderSeen = (orderId: string) => {
+    const nextSeen = markOrderIdSeenLocal(orderId);
+    setSeenOrderIds(new Set(nextSeen));
+    markLocalOrderSeen(orderId);
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, adminSeen: true } : o))
+    );
+    setLiveAlertOrder((prev) => (prev && prev.id === orderId ? null : prev));
+    if (hasCloudAdminAccess) {
+      void markOrderSeenInStore(orderId).catch(() => {
+        // Already persisted locally
+      });
+    }
+  };
+
+  const handleViewOrderDetails = (order: Order) => {
+    handleMarkOrderSeen(order.id);
+    setActiveTab('orders');
+    setSelectedOrderDetail({ ...order, adminSeen: true });
+  };
+
+  const handleMarkAllOrdersSeen = () => {
+    const unseenIds = orders
+      .filter((o) => isOrderNewForAdmin(o, seenOrderIds))
+      .map((o) => o.id);
+    if (unseenIds.length === 0) return;
+    const nextSeen = markOrderIdsSeenLocal(unseenIds);
+    setSeenOrderIds(new Set(nextSeen));
+    unseenIds.forEach((id) => markLocalOrderSeen(id));
+    setOrders((prev) => prev.map((o) => ({ ...o, adminSeen: true })));
+    setLiveAlertOrder(null);
+    if (hasCloudAdminAccess) {
+      void Promise.allSettled(
+        unseenIds.map((id) => markOrderSeenInStore(id))
+      );
+    }
+  };
+
+  // Real-time cloud & local new-order alert listener inside AdminDashboard
+  useEffect(() => {
+    if (!hasFrontendAdminAccess) return;
+
+    const handleIncomingOrdersUpdate = (incomingList: Order[]) => {
+      const merged = mergeOrdersWithLocalAndSeen(incomingList);
+      const currentSeen = getSeenOrderIds();
+
+      if (knownOrderIdsRef.current !== null) {
+        const brandNewOrders = merged.filter(
+          (o) =>
+            !knownOrderIdsRef.current!.has(o.id) &&
+            isOrderNewForAdmin(o, currentSeen)
+        );
+        if (brandNewOrders.length > 0) {
+          const newest = brandNewOrders[0];
+          playOrderAlertSound();
+          setLiveAlertOrder(newest);
+          triggerBrowserOrderNotification(newest, () => {
+            handleViewOrderDetails(newest);
+          });
+        }
+      }
+
+      knownOrderIdsRef.current = new Set(merged.map((o) => o.id));
+      setOrders(merged);
+      setSeenOrderIds(new Set(currentSeen));
+    };
+
+    const handleLocalNewOrderEvent = (e: Event) => {
+      const custom = e as CustomEvent<Order>;
+      const newOrder = custom.detail;
+      if (!newOrder) return;
+      if (knownOrderIdsRef.current) {
+        knownOrderIdsRef.current.add(newOrder.id);
+      }
+      setOrders((prev) =>
+        mergeOrdersWithLocalAndSeen(
+          prev.some((o) => o.id === newOrder.id) ? prev : [newOrder, ...prev]
+        )
+      );
+      playOrderAlertSound();
+      setLiveAlertOrder(newOrder);
+      triggerBrowserOrderNotification(newOrder, () => {
+        handleViewOrderDetails(newOrder);
+      });
+    };
+
+    const handleStorageSync = (e: StorageEvent) => {
+      if (
+        e.key === 'git_varieties_local_orders' ||
+        e.key === 'git_varieties_seen_order_ids'
+      ) {
+        const currentSeen = getSeenOrderIds();
+        setSeenOrderIds(new Set(currentSeen));
+        setOrders((prev) => {
+          const cloudOnly = prev.filter(
+            (o) => !getAllLocalOrders().some((loc) => loc.id === o.id)
+          );
+          const merged = mergeOrdersWithLocalAndSeen(cloudOnly);
+          if (knownOrderIdsRef.current !== null) {
+            const newlyAdded = merged.find(
+              (o) =>
+                !knownOrderIdsRef.current!.has(o.id) &&
+                isOrderNewForAdmin(o, currentSeen)
+            );
+            if (newlyAdded) {
+              knownOrderIdsRef.current.add(newlyAdded.id);
+              playOrderAlertSound();
+              setLiveAlertOrder(newlyAdded);
+              triggerBrowserOrderNotification(newlyAdded, () => {
+                handleViewOrderDetails(newlyAdded);
+              });
+            }
+          }
+          return merged;
+        });
+      }
+    };
+
+    const handleSeenEvent = () => {
+      setSeenOrderIds(new Set(getSeenOrderIds()));
+    };
+
+    window.addEventListener(NEW_ORDER_EVENT_NAME, handleLocalNewOrderEvent);
+    window.addEventListener(SEEN_ORDERS_UPDATED_EVENT, handleSeenEvent);
+    window.addEventListener('storage', handleStorageSync);
+
+    let unsubscribeOrders: (() => void) | undefined;
+    if (hasCloudAdminAccess) {
+      unsubscribeOrders = subscribeToAdminOrders((cloudOrders) => {
+        handleIncomingOrdersUpdate(cloudOrders);
+      });
+    }
+
+    return () => {
+      window.removeEventListener(NEW_ORDER_EVENT_NAME, handleLocalNewOrderEvent);
+      window.removeEventListener(SEEN_ORDERS_UPDATED_EVENT, handleSeenEvent);
+      window.removeEventListener('storage', handleStorageSync);
+      unsubscribeOrders?.();
+    };
+  }, [hasFrontendAdminAccess, hasCloudAdminAccess]);
+
+  useEffect(() => {
+    if (!initialFocusOrderId || orders.length === 0) return;
+    const matched = orders.find((o) => o.id === initialFocusOrderId);
+    if (matched) {
+      handleViewOrderDetails(matched);
+      onClearFocusOrder?.();
+    }
+  }, [initialFocusOrderId, orders]);
 
   const handleSendAdminVerificationEmail = async () => {
     if (!user) return;
@@ -736,9 +939,22 @@ export function AdminDashboard({
     });
   }, [activeProducts, productSearch, productCategoryFilter]);
 
+  const newOrdersCount = useMemo(
+    () => orders.filter((o) => isOrderNewForAdmin(o, seenOrderIds)).length,
+    [orders, seenOrderIds]
+  );
+
+  useEffect(() => {
+    onNewOrdersCountChange?.(newOrdersCount);
+  }, [newOrdersCount, onNewOrdersCountChange]);
+
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     return orders.filter((o) => {
+      const isNew = isOrderNewForAdmin(o, seenOrderIds);
+      if (orderReadFilter === 'new' && !isNew) return false;
+      if (orderReadFilter === 'seen' && isNew) return false;
+
       const pipelineStatus = normalizePipelineStatus(o.status);
       if (orderStatusFilter !== 'All' && pipelineStatus !== orderStatusFilter) {
         return false;
@@ -751,7 +967,7 @@ export function AdminDashboard({
         o.customerPhone.toLowerCase().includes(q)
       );
     });
-  }, [orders, orderSearch, orderStatusFilter]);
+  }, [orders, orderSearch, orderStatusFilter, orderReadFilter, seenOrderIds]);
 
   const filteredCustomers = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
@@ -1115,13 +1331,19 @@ export function AdminDashboard({
           // Fallback smoothly
         }
       }
+      const nextSeen = markOrderIdSeenLocal(orderId);
+      setSeenOrderIds(new Set(nextSeen));
       saveOrderStatusOverride(orderId, newStatus);
       updateLocalOrderStatus(orderId, newStatus);
       setOrders((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
+        prev.map((o) =>
+          o.id === orderId ? { ...o, status: newStatus, adminSeen: true } : o
+        )
       );
       setSelectedOrderDetail((prev) =>
-        prev && prev.id === orderId ? { ...prev, status: newStatus } : prev
+        prev && prev.id === orderId
+          ? { ...prev, status: newStatus, adminSeen: true }
+          : prev
       );
     } finally {
       setUpdatingOrderId(null);
@@ -1641,6 +1863,7 @@ export function AdminDashboard({
     id: AdminTab;
     label: string;
     badge?: number;
+    alertBadge?: number;
     icon: React.ReactNode;
   }[] = [
     {
@@ -1653,6 +1876,7 @@ export function AdminDashboard({
       id: 'orders',
       label: 'Orders',
       badge: orders.length,
+      alertBadge: newOrdersCount,
       icon: <Package className="w-4 h-4 shrink-0" />,
     },
     {
@@ -1698,6 +1922,12 @@ export function AdminDashboard({
     setMobileSidebarOpen(false);
   };
 
+  const handleEnableBrowserAlerts = async () => {
+    playOrderAlertSound();
+    const perm = await requestBrowserOrderNotificationsPermission();
+    setBrowserAlertPerm(perm);
+  };
+
   return (
     <section className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-6 pb-24">
       <div className="flex flex-col lg:flex-row gap-6 items-start">
@@ -1722,6 +1952,7 @@ export function AdminDashboard({
           <nav className="space-y-1 flex-1">
             {sidebarItems.map((item) => {
               const isActive = activeTab === item.id;
+              const hasNewAlert = (item.alertBadge ?? 0) > 0;
               return (
                 <button
                   key={item.id}
@@ -1737,17 +1968,27 @@ export function AdminDashboard({
                     {item.icon}
                     <span>{item.label}</span>
                   </span>
-                  {typeof item.badge === 'number' && (
-                    <span
-                      className={`text-xs font-semibold tabular-nums px-2 py-0.5 rounded-md ${
-                        isActive
-                          ? 'bg-[#1E122B]/15 text-[#1E122B]'
-                          : 'bg-white/10 text-[#DFC484]'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
+                  <span className="inline-flex items-center gap-1.5">
+                    {hasNewAlert && (
+                      <span
+                        className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-[#DC2626] text-white shadow-xs"
+                        aria-label={`${item.alertBadge} new ${item.label.toLowerCase()}`}
+                      >
+                        {item.alertBadge} new
+                      </span>
+                    )}
+                    {typeof item.badge === 'number' && !hasNewAlert && (
+                      <span
+                        className={`text-xs font-semibold tabular-nums px-2 py-0.5 rounded-md ${
+                          isActive
+                            ? 'bg-[#1E122B]/15 text-[#1E122B]'
+                            : 'bg-white/10 text-[#DFC484]'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </span>
                 </button>
               );
             })}
@@ -1806,6 +2047,7 @@ export function AdminDashboard({
                 <nav className="space-y-1">
                   {sidebarItems.map((item) => {
                     const isActive = activeTab === item.id;
+                    const hasNewAlert = (item.alertBadge ?? 0) > 0;
                     return (
                       <button
                         key={item.id}
@@ -1821,10 +2063,16 @@ export function AdminDashboard({
                           {item.icon}
                           <span>{item.label}</span>
                         </span>
-                        {typeof item.badge === 'number' && (
-                          <span className="text-xs font-semibold tabular-nums">
-                            {item.badge}
+                        {hasNewAlert ? (
+                          <span className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-[#DC2626] text-white">
+                            {item.alertBadge} new
                           </span>
+                        ) : (
+                          typeof item.badge === 'number' && (
+                            <span className="text-xs font-semibold tabular-nums">
+                              {item.badge}
+                            </span>
+                          )
                         )}
                       </button>
                     );
@@ -1962,22 +2210,73 @@ export function AdminDashboard({
 
           {/* Mobile Section Switcher */}
           <div className="lg:hidden flex items-center gap-1.5 p-1.5 bg-[#F4EFF8] border border-[#E2D6EE] rounded-xl overflow-x-auto">
-            {sidebarItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectNavTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  activeTab === item.id
-                    ? 'bg-[#5B21B6] text-white'
-                    : 'text-[#57486B] hover:text-[#1E122B]'
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            ))}
+            {sidebarItems.map((item) => {
+              const hasNewAlert = (item.alertBadge ?? 0) > 0;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectNavTab(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeTab === item.id
+                      ? 'bg-[#5B21B6] text-white'
+                      : 'text-[#57486B] hover:text-[#1E122B]'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {hasNewAlert && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#DC2626] text-white tabular-nums">
+                      {item.alertBadge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
+
+          {/* Unseen Orders Instant Banner */}
+          {newOrdersCount > 0 && (
+            <div className="bg-[#FEF2F2] border border-[#FECACA] rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#991B1B]">
+                <span className="w-8 h-8 rounded-full bg-[#DC2626] text-white inline-flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4" />
+                </span>
+                <div>
+                  <p className="font-bold">
+                    {newOrdersCount}{' '}
+                    {newOrdersCount === 1
+                      ? 'New Customer Order'
+                      : 'New Customer Orders'}{' '}
+                    Waiting
+                  </p>
+                  <p className="text-xs text-[#B91C1C]">
+                    Tap an order in Orders to inspect payment receipt and mark as Seen.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('orders');
+                    setOrderReadFilter('new');
+                  }}
+                  className="h-9 px-3.5 rounded-lg bg-[#DC2626] text-white text-xs font-semibold hover:bg-[#B91C1C] cursor-pointer whitespace-nowrap"
+                >
+                  View New Orders ({newOrdersCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={handleMarkAllOrdersSeen}
+                  className="h-9 px-3 rounded-lg bg-white border border-[#FECACA] text-[#991B1B] text-xs font-semibold hover:bg-[#FEE2E2] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>Mark All Seen</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Compact Store KPI Strip */}
           <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
@@ -2001,15 +2300,30 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={() => setActiveTab('orders')}
-              className="text-left bg-white border border-[#E8DFF0] hover:border-[#5B21B6] rounded-xl p-4 flex items-start justify-between gap-2 transition-colors cursor-pointer"
+              className="text-left bg-white border border-[#E8DFF0] hover:border-[#5B21B6] rounded-xl p-4 flex items-start justify-between gap-2 transition-colors cursor-pointer relative"
             >
               <div>
-                <p className="text-xs font-medium text-[#6B5B7E]">Orders</p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs font-medium text-[#6B5B7E]">Orders</p>
+                  {newOrdersCount > 0 && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#DC2626] text-white tabular-nums">
+                      {newOrdersCount} new
+                    </span>
+                  )}
+                </div>
                 <p className="font-display text-2xl font-bold text-[#5B21B6] tabular-nums mt-0.5">
                   {stats.totalOrders}
                 </p>
-                <p className="text-[11px] text-[#57486B] mt-0.5">
-                  View &amp; update status
+                <p
+                  className={`text-[11px] mt-0.5 ${
+                    newOrdersCount > 0
+                      ? 'text-[#DC2626] font-semibold'
+                      : 'text-[#57486B]'
+                  }`}
+                >
+                  {newOrdersCount > 0
+                    ? `${newOrdersCount} unseen order(s)`
+                    : 'View & update status'}
                 </p>
               </div>
               <Package className="w-5 h-5 text-[#5B21B6] shrink-0" />
@@ -2287,15 +2601,88 @@ export function AdminDashboard({
                     />
                   </div>
 
-                  <div className="flex items-center gap-2 text-xs text-[#57486B]">
-                    <span className="tabular-nums font-semibold text-[#1E122B]">
-                      {filteredOrders.length}
-                    </span>{' '}
-                    of {orders.length} orders shown
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#57486B]">
+                    <button
+                      type="button"
+                      onClick={() => void handleEnableBrowserAlerts()}
+                      className="h-9 px-3 rounded-lg border border-[#D4C3E8] bg-[#FAF8FB] text-[#5B21B6] font-semibold hover:bg-[#F4EFF8] inline-flex items-center gap-1.5 cursor-pointer"
+                      title="Test alert sound and allow browser notifications"
+                    >
+                      {browserAlertPerm === 'granted' ? (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Bell className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {browserAlertPerm === 'granted'
+                          ? 'Alerts & Sound Active'
+                          : 'Enable Sound & Alerts'}
+                      </span>
+                    </button>
+
+                    {newOrdersCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllOrdersSeen}
+                        className="h-9 px-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] font-semibold hover:bg-[#FEE2E2] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" />
+                        <span>Mark All Seen</span>
+                      </button>
+                    )}
+
+                    <span>
+                      <strong className="tabular-nums text-[#1E122B]">
+                        {filteredOrders.length}
+                      </strong>{' '}
+                      of {orders.length} orders
+                    </span>
                   </div>
                 </div>
 
+                {/* Read / Unread Filter Pills + Pipeline Status Filter Pills */}
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setOrderReadFilter('all')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                      orderReadFilter === 'all'
+                        ? 'bg-[#1E122B] text-white border-[#1E122B]'
+                        : 'bg-white text-[#57486B] border-[#E2D6EE] hover:border-[#1E122B]'
+                    }`}
+                  >
+                    All ({orders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrderReadFilter('new')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                      orderReadFilter === 'new'
+                        ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                        : 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA] hover:border-[#DC2626]'
+                    }`}
+                  >
+                    <span>New</span>
+                    <span className="tabular-nums font-bold">
+                      ({newOrdersCount})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrderReadFilter('seen')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                      orderReadFilter === 'seen'
+                        ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                        : 'bg-[#ECFDF5] text-[#0F766E] border-[#A7F3D0] hover:border-[#0F766E]'
+                    }`}
+                  >
+                    Seen ({Math.max(0, orders.length - newOrdersCount)})
+                  </button>
+
+                  <span className="mx-1 text-[#D4C3E8]" aria-hidden="true">
+                    |
+                  </span>
+
                   {['All', ...PIPELINE_STATUSES].map((filterOpt) => {
                     const active = orderStatusFilter === filterOpt;
                     return (
@@ -2353,18 +2740,40 @@ export function AdminDashboard({
                             order.status
                           );
                           const nextStage = getNextPipelineStatus(currentStage);
+                          const isOrderNew = isOrderNewForAdmin(
+                            order,
+                            seenOrderIds
+                          );
                           return (
                             <tr
                               key={order.id}
-                              className="hover:bg-[#FAF8FB]/70"
+                              className={
+                                isOrderNew
+                                  ? 'bg-[#FEF2F2]/70 hover:bg-[#FEE2E2]/50'
+                                  : 'hover:bg-[#FAF8FB]/70'
+                              }
                             >
                               <td className="py-3.5 px-4 whitespace-nowrap">
-                                <span className="font-bold text-[#5B21B6] tabular-nums">
-                                  {order.orderNumber}
-                                </span>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-[#5B21B6] tabular-nums">
+                                    {order.orderNumber}
+                                  </span>
+                                  {isOrderNew ? (
+                                    <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-[#DC2626] text-white">
+                                      New
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[#ECFDF5] text-[#0F766E] border border-[#A7F3D0]">
+                                      Seen
+                                    </span>
+                                  )}
+                                </div>
                                 {order.createdAt && (
                                   <div className="text-xs text-[#6B5B7E] tabular-nums mt-0.5">
-                                    {order.createdAt.toLocaleDateString('en-NG')}
+                                    {order.createdAt.toLocaleString('en-NG', {
+                                      dateStyle: 'short',
+                                      timeStyle: 'short',
+                                    })}
                                   </div>
                                 )}
                               </td>
@@ -2437,18 +2846,21 @@ export function AdminDashboard({
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => setSelectedOrderDetail(order)}
+                                    onClick={() => handleViewOrderDetails(order)}
                                     className="h-8 px-3 rounded-md border border-[#5B21B6] text-[#5B21B6] bg-white hover:bg-[#F4EFF8] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     <Eye className="w-3.5 h-3.5" />
-                                    <span>Details</span>
+                                    <span>
+                                      {isOrderNew ? 'View Order' : 'Details'}
+                                    </span>
                                   </button>
                                   {order.receiptDataUrl && (
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        setPreviewReceiptOrder(order)
-                                      }
+                                      onClick={() => {
+                                        handleMarkOrderSeen(order.id);
+                                        setPreviewReceiptOrder(order);
+                                      }}
                                       className="h-8 px-2.5 rounded-md border border-[#D4C3E8] text-[#1E122B] hover:bg-[#F4EFF8] text-xs font-medium cursor-pointer"
                                     >
                                       Receipt
@@ -4967,6 +5379,71 @@ export function AdminDashboard({
                 <span>Download Receipt</span>
               </a>
             </div>
+          </div>
+        </div>
+      )}
+      {/* ================= LIVE NEW ORDER POPUP ALERT ================= */}
+      {liveAlertOrder && (
+        <div
+          className="fixed top-20 right-4 z-50 w-[92vw] max-w-sm bg-white border-2 border-[#DC2626] rounded-2xl shadow-2xl p-4 space-y-3"
+          role="alertdialog"
+          aria-live="assertive"
+          aria-label="New customer order alert"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-full bg-[#DC2626] text-white inline-flex items-center justify-center shrink-0 animate-pulse">
+                <BellRing className="w-4 h-4" />
+              </span>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#DC2626]">
+                  New Order Alert
+                </p>
+                <p className="font-display text-base font-bold text-[#1E122B]">
+                  {liveAlertOrder.orderNumber} ·{' '}
+                  {formatNaira(liveAlertOrder.totalNgn)}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLiveAlertOrder(null)}
+              className="w-7 h-7 rounded-lg border border-[#E8DFF0] inline-flex items-center justify-center text-[#57486B] hover:bg-[#F4EFF8] cursor-pointer"
+              aria-label="Dismiss new order alert"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="text-xs text-[#4A3B5C] bg-[#FAF8FB] border border-[#E8DFF0] rounded-xl p-2.5 space-y-1">
+            <p className="font-semibold text-[#1E122B]">
+              {liveAlertOrder.customerName} ({liveAlertOrder.customerPhone})
+            </p>
+            <p className="truncate">
+              {liveAlertOrder.items
+                .map((i) => `${i.name} ×${i.quantity}`)
+                .join(', ')}
+            </p>
+            <p className="text-[11px] text-[#6B5B7E] truncate">
+              {liveAlertOrder.deliveryAddress}, {liveAlertOrder.state}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleViewOrderDetails(liveAlertOrder)}
+              className="flex-1 h-9 px-3 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] cursor-pointer"
+            >
+              View Full Order
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveAlertOrder(null)}
+              className="h-9 px-3 rounded-lg border border-[#D4C3E8] text-xs font-medium text-[#57486B] hover:bg-[#F4EFF8] cursor-pointer"
+            >
+              Dismiss
+            </button>
           </div>
         </div>
       )}

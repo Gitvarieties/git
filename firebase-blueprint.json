@@ -350,6 +350,10 @@
           ],
           "description": "Order verification and delivery status"
         },
+        "adminSeen": {
+          "type": "boolean",
+          "description": "Whether admin has opened/viewed this order"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

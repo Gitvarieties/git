@@ -300,6 +300,7 @@ export interface Order {
   receiptFileName: string;
   hasConfirmedTransfer: boolean;
   status: OrderStatus;
+  adminSeen?: boolean;
   createdAt?: Date;
 }
 

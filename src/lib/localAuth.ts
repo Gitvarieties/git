@@ -211,7 +211,23 @@ export function updateLocalOrderStatus(orderId: string, status: Order['status'])
     const raw = localStorage.getItem(LOCAL_ORDERS_KEY);
     if (!raw) return;
     const list = JSON.parse(raw) as StoredLocalOrder[];
-    const next = list.map((o) => (o.id === orderId ? { ...o, status } : o));
+    const next = list.map((o) =>
+      o.id === orderId ? { ...o, status, adminSeen: true } : o
+    );
+    localStorage.setItem(LOCAL_ORDERS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function markLocalOrderSeen(orderId: string): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_ORDERS_KEY);
+    if (!raw) return;
+    const list = JSON.parse(raw) as StoredLocalOrder[];
+    const next = list.map((o) =>
+      o.id === orderId ? { ...o, adminSeen: true } : o
+    );
     localStorage.setItem(LOCAL_ORDERS_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage errors

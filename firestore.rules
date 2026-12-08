@@ -157,6 +157,7 @@ service cloud.firestore {
       return data.keys().hasAll(['status', 'updatedAt'])
         && data.status is string
         && isValidOrderStatus(data.status)
+        && (!('adminSeen' in data) || data.adminSeen is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -182,7 +183,7 @@ service cloud.firestore {
           'orderNumber', 'customerId', 'customerName', 'customerPhone', 'state',
           'deliveryAddress', 'deliveryLocation', 'deliveryNote', 'items', 'subtotalNgn',
           'deliveryFeeNgn', 'totalNgn', 'receiptDataUrl', 'receiptFileName',
-          'hasConfirmedTransfer', 'status', 'createdAt', 'updatedAt'
+          'hasConfirmedTransfer', 'status', 'adminSeen', 'createdAt', 'updatedAt'
         ])
         && data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 32
         && data.orderNumber.matches('^[A-Z0-9-]+$')
@@ -203,6 +204,7 @@ service cloud.firestore {
         && data.receiptFileName is string && data.receiptFileName.size() >= 1 && data.receiptFileName.size() <= 200
         && data.hasConfirmedTransfer is bool && data.hasConfirmedTransfer == true
         && data.status is string && isValidOrderStatus(data.status)
+        && (!('adminSeen' in data) || data.adminSeen is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -311,6 +313,7 @@ service cloud.firestore {
           (!isSignedIn() && incoming().customerId == '')
         )
         && incoming().status == 'Pending Verification'
+        && (!('adminSeen' in incoming()) || incoming().adminSeen == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin()
@@ -319,7 +322,7 @@ service cloud.firestore {
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && (!('customerId' in existing()) || incoming().customerId == existing().customerId)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminSeen', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(orderId);
     }
 
