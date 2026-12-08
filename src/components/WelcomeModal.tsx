@@ -9,8 +9,10 @@ interface WelcomeModalProps {
   bannersConfig?: BannersConfig;
 }
 
-const WELCOME_VOICE_TEXT =
-  'Welcome to Git Varieties, Your One-Stop Shop for Essentials';
+const CLOSE_VOICE_TEXT =
+  'Welcome to Git Varieties and Essentials Store. Thank you for visiting.';
+const SHOP_NOW_VOICE_TEXT =
+  'Welcome to Git Varieties and Essentials Store. Shop Smart, Live Better. Quality Products, Great Prices.';
 
 function pickFriendlyEnglishFemaleVoice(): SpeechSynthesisVoice | null {
   try {
@@ -36,7 +38,7 @@ function pickFriendlyEnglishFemaleVoice(): SpeechSynthesisVoice | null {
   }
 }
 
-function speakWelcomeVoice(): void {
+function speakWelcomeVoice(text: string): void {
   try {
     if (
       typeof window === 'undefined' ||
@@ -46,17 +48,17 @@ function speakWelcomeVoice(): void {
       return;
     }
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(WELCOME_VOICE_TEXT);
+    const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
     utterance.rate = 0.96;
-    utterance.pitch = 1.08;
+    utterance.pitch = 1.05;
     const voice = pickFriendlyEnglishFemaleVoice();
     if (voice) {
       utterance.voice = voice;
     }
     window.speechSynthesis.speak(utterance);
   } catch {
-    // Voice errors must never block closing the popup
+    // Voice errors must never block closing or navigating
   }
 }
 
@@ -108,13 +110,13 @@ export function WelcomeModal({
 
   const handleCloseWithVoice = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    // Close immediately first, then trigger speech independently so voice failures can never block closing
+    speakWelcomeVoice(CLOSE_VOICE_TEXT);
     onClose();
-    speakWelcomeVoice();
   };
 
   const handleShopCollection = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    speakWelcomeVoice(SHOP_NOW_VOICE_TEXT);
     onClose();
     onShopCollection?.();
   };

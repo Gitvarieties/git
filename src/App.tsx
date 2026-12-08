@@ -763,11 +763,12 @@ function StorefrontApp() {
 
   const handleSelectCategory = (
     cat: 'All' | ProductCategory,
-    scrollToProducts = false
+    scrollToProducts = false,
+    beautySub?: BeautySubCategory
   ) => {
     setSelectedCategory(cat);
     setFashionSubCategory('All Fashion');
-    setBeautySubCategory('All Beauty');
+    setBeautySubCategory(beautySub ?? 'All Beauty');
     if (scrollToProducts) {
       window.setTimeout(() => {
         const el = document.getElementById('products-grid');
@@ -991,7 +992,9 @@ function StorefrontApp() {
             <HomeShowcaseHero
               storeSettings={storeSettings}
               heroImageUrl={bannersConfig.heroImageUrl}
-              onSelectCategory={(cat) => handleSelectCategory(cat, true)}
+              onSelectCategory={(cat, beautySub) =>
+                handleSelectCategory(cat, true, beautySub)
+              }
               onShopNow={() => handleNavigate('home', 'products-grid')}
             />
 
