@@ -56,7 +56,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'name', 'category', 'subCategory', 'sizes', 'priceNgn', 'oldPriceNgn', 'description',
-          'imageUrl', 'inStock', 'stockQty', 'featured', 'reviews', 'createdAt', 'updatedAt'
+          'imageUrl', 'imageUrls', 'inStock', 'stockQty', 'featured', 'reviews', 'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && isValidCategoryName(data.category)
@@ -66,6 +66,7 @@ service cloud.firestore {
         && (!('oldPriceNgn' in data) || data.oldPriceNgn == null || (data.oldPriceNgn is number && data.oldPriceNgn >= 0 && data.oldPriceNgn <= 50000000))
         && data.description is string && data.description.size() <= 500
         && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 750000
+        && (!('imageUrls' in data) || data.imageUrls == null || (data.imageUrls is list && data.imageUrls.size() >= 1 && data.imageUrls.size() <= 5 && data.imageUrls[0] is string && data.imageUrls[0].size() >= 1 && data.imageUrls[0].size() <= 750000))
         && data.inStock is bool
         && (!('stockQty' in data) || data.stockQty == null || (data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 100000))
         && data.featured is bool
@@ -138,6 +139,7 @@ service cloud.firestore {
     function isValidOrderStatus(status) {
       return status in [
         'Pending',
+        'Confirmed',
         'Processing',
         'Shipped',
         'Delivered',
@@ -149,6 +151,13 @@ service cloud.firestore {
         'delivered',
         'cancelled'
       ];
+    }
+
+    function isValidOrderStatusUpdate(data) {
+      return data.keys().hasAll(['status', 'updatedAt'])
+        && data.status is string
+        && isValidOrderStatus(data.status)
+        && data.updatedAt is timestamp;
     }
 
     function isValidFirstItem(item) {
@@ -236,7 +245,7 @@ service cloud.firestore {
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'category', 'subCategory', 'sizes', 'priceNgn', 'oldPriceNgn', 'description',
-            'imageUrl', 'inStock', 'stockQty', 'featured', 'reviews', 'updatedAt'
+            'imageUrl', 'imageUrls', 'inStock', 'stockQty', 'featured', 'reviews', 'updatedAt'
           ])) ||
           (isSignedIn()
             && incoming().diff(existing()).affectedKeys().hasOnly(['reviews', 'updatedAt'])
@@ -306,9 +315,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isAdmin()
         && isValidId(orderId)
-        && isValidOrder(incoming())
-        && incoming().createdAt == existing().createdAt
-        && incoming().customerId == existing().customerId
+        && isValidOrderStatusUpdate(incoming())
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && (!('customerId' in existing()) || incoming().customerId == existing().customerId)
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(orderId);

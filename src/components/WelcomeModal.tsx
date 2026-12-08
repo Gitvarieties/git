@@ -119,67 +119,72 @@ export function WelcomeModal({
     onShopCollection?.();
   };
 
-  if (!isOpen) return null;
-
   const flyerSrc =
     bannersConfig?.popupImageUrl || STORE_CONTACT.welcomePopupImagePath;
   const showFallbackBanner = !flyerSrc || imageFailed;
 
+  useEffect(() => {
+    setImageFailed(false);
+  }, [flyerSrc]);
+
+  if (!isOpen) return null;
+
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Git Varieties and Essentials Store Welcome Popup"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-[min(90vw,460px,84dvh)] aspect-square rounded-[20px] overflow-hidden shadow-2xl bg-[#4C1D95]"
+        className="w-[min(90vw,440px)] flex flex-col items-center gap-3.5"
       >
-        {/* Top-right Close X: 36px white circle with black X, always visible */}
-        <button
-          type="button"
-          onClick={handleCloseWithVoice}
-          className="absolute top-3 right-3 z-[9999] w-9 h-9 inline-flex items-center justify-center rounded-full bg-white text-black shadow-lg border border-black/15 hover:bg-[#F4EFF8] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9972C]"
-          aria-label="Close welcome popup"
-          title="Close"
-        >
-          <X className="w-5 h-5 stroke-[2.5]" />
-        </button>
+        {/* Centered Welcome Picture Modal with Top-Right X Close Button */}
+        <div className="relative w-full aspect-square rounded-[20px] overflow-hidden shadow-2xl bg-[#4C1D95] border-2 border-[#C9972C]/60">
+          <button
+            type="button"
+            onClick={handleCloseWithVoice}
+            className="absolute top-3 right-3 z-[9999] w-9 h-9 inline-flex items-center justify-center rounded-full bg-white text-black shadow-lg border border-black/15 hover:bg-[#F4EFF8] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#C9972C]"
+            aria-label="Close welcome popup"
+            title="Close"
+          >
+            <X className="w-5 h-5 stroke-[2.5]" />
+          </button>
 
-        {/* Flyer Image or Purple Gradient Fallback */}
-        {!showFallbackBanner ? (
-          <img
-            src={flyerSrc}
-            alt="Git Varieties and Essentials Store Flyer"
-            referrerPolicy="no-referrer"
-            onError={() => setImageFailed(true)}
-            className="w-full h-full object-cover block"
-          />
-        ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#4C1D95] via-[#5B21B6] to-[#2E1065] text-white flex flex-col items-center justify-center p-8 text-center">
-            <p className="text-xs uppercase tracking-[0.2em] text-[#FCD34D] font-bold mb-3">
-              Shop Smart, Live Better
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
-              {bannersConfig?.popupFallbackTitle ||
-                'GIT VARIETIES AND ESSENTIALS STORE'}
-            </h2>
-            <p className="mt-3 text-sm text-white/90 max-w-xs">
-              {bannersConfig?.popupFallbackSubtitle ||
-                'Household Essentials, Fashion, Food Items, Grocery, Toiletries & More at affordable prices.'}
-            </p>
-          </div>
-        )}
+          {!showFallbackBanner ? (
+            <img
+              src={flyerSrc}
+              alt="Git Varieties and Essentials Store Welcome Flyer"
+              referrerPolicy="no-referrer"
+              onError={() => setImageFailed(true)}
+              className="w-full h-full object-cover block"
+            />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-br from-[#4C1D95] via-[#5B21B6] to-[#2E1065] text-white flex flex-col items-center justify-center p-8 text-center">
+              <p className="text-xs uppercase tracking-[0.2em] text-[#FCD34D] font-bold mb-3">
+                Shop Smart, Live Better
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
+                {bannersConfig?.popupFallbackTitle ||
+                  'GIT VARIETIES AND ESSENTIALS STORE'}
+              </h2>
+              <p className="mt-3 text-sm text-white/90 max-w-xs">
+                {bannersConfig?.popupFallbackSubtitle ||
+                  'Household Essentials, Fashion, Food Items, Grocery, Toiletries & More at affordable prices.'}
+              </p>
+            </div>
+          )}
+        </div>
 
-        {/* Purple "Shop Collection" button at bottom of popup */}
+        {/* Shop Now Button Below Popup */}
         <button
           type="button"
           onClick={handleShopCollection}
-          className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-[9998] h-10 px-6 bg-[#5B21B6] hover:bg-[#4C1D95] text-white text-xs sm:text-sm font-semibold rounded-full shadow-lg border border-white/25 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#C9972C]"
+          className="h-11 px-8 bg-[#5B21B6] hover:bg-[#4C1D95] text-white text-sm font-semibold rounded-full shadow-xl border border-[#FCD34D]/70 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#C9972C]"
         >
-          {bannersConfig?.popupButtonText || 'Shop Collection'}
+          {bannersConfig?.popupButtonText || 'Shop Now'}
         </button>
       </div>
     </div>

@@ -73,7 +73,9 @@ import {
 } from '../lib/storeContent';
 import {
   ADMIN_EMAIL,
+  BEAUTY_SUBCATEGORIES,
   FASHION_SUBCATEGORIES,
+  isBeautyCategoryName,
   isFashionCategoryName,
   type AdminCustomerRecord,
   type BannersConfig,
@@ -277,17 +279,21 @@ export function AdminDashboard({
       category: defaultCat,
       subCategory: isFashionCategoryName(defaultCat)
         ? 'Bags, Shoes & Clothes'
+        : isBeautyCategoryName(defaultCat)
+        ? 'Skin Care'
         : '',
       sizes: '',
       priceNgn: 15000,
       oldPriceNgn: null,
       description: '',
       imageUrl: BOUTIQUE_GALLERY_PRESETS[0].url,
+      imageUrls: [BOUTIQUE_GALLERY_PRESETS[0].url],
       inStock: true,
       stockQty: 15,
       featured: false,
     };
   });
+  const [imageUrlInput, setImageUrlInput] = useState('');
   const [oldPriceText, setOldPriceText] = useState('');
   const [stockQtyText, setStockQtyText] = useState('15');
   const [uploadingProductImg, setUploadingProductImg] = useState(false);
@@ -770,16 +776,20 @@ export function AdminDashboard({
       category: defaultCat,
       subCategory: isFashionCategoryName(defaultCat)
         ? 'Bags, Shoes & Clothes'
+        : isBeautyCategoryName(defaultCat)
+        ? 'Skin Care'
         : '',
       sizes: '',
       priceNgn: 15000,
       oldPriceNgn: null,
       description: '',
-      imageUrl: BOUTIQUE_GALLERY_PRESETS[0].url,
+      imageUrl: '',
+      imageUrls: [],
       inStock: true,
       stockQty: 15,
       featured: false,
     });
+    setImageUrlInput('');
     setOldPriceText('');
     setStockQtyText('15');
     setProductError(null);
@@ -796,21 +806,35 @@ export function AdminDashboard({
         : product.inStock
         ? 15
         : 0;
+    const existingGallery = [
+      product.imageUrl,
+      ...(product.imageUrls ?? []),
+    ]
+      .map((u) => String(u ?? '').trim())
+      .filter(Boolean)
+      .filter((u, idx, arr) => arr.indexOf(u) === idx)
+      .slice(0, 5);
     setFormState({
       name: product.name,
       category: product.category,
       subCategory:
         product.subCategory ??
-        (isFashionCategoryName(product.category) ? 'Bags, Shoes & Clothes' : ''),
+        (isFashionCategoryName(product.category)
+          ? 'Bags, Shoes & Clothes'
+          : isBeautyCategoryName(product.category)
+          ? 'Skin Care'
+          : ''),
       sizes: product.sizes ?? '',
       priceNgn: product.priceNgn,
       oldPriceNgn: product.oldPriceNgn ?? null,
       description: product.description,
-      imageUrl: product.imageUrl,
+      imageUrl: existingGallery[0] || '',
+      imageUrls: existingGallery,
       inStock: product.inStock,
       stockQty: initialStock,
       featured: product.featured,
     });
+    setImageUrlInput('');
     setOldPriceText(product.oldPriceNgn ? String(product.oldPriceNgn) : '');
     setStockQtyText(String(initialStock));
     setProductError(null);
@@ -820,13 +844,48 @@ export function AdminDashboard({
   const handleProductFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const fileList = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (fileList.length === 0) return;
+
+    const currentImages = formState.imageUrls ?? (formState.imageUrl ? [formState.imageUrl] : []);
+    const remainingSlots = Math.max(0, 5 - currentImages.length);
+    if (remainingSlots === 0) {
+      setProductError('Maximum of 5 pictures per product reached. Remove one to add another.');
+      return;
+    }
+
     setUploadingProductImg(true);
     setProductError(null);
     try {
-      const compressed = await compressImageToDataUrl(file, 800, 0.78, 650000);
-      setFormState((prev) => ({ ...prev, imageUrl: compressed }));
+      const filesToProcess = fileList.slice(0, remainingSlots);
+      const compressedList: string[] = [];
+      for (const file of filesToProcess) {
+        let compressed: string;
+        try {
+          compressed = await compressImageToDataUrl(file, 720, 0.74, 160000);
+        } catch {
+          compressed = await compressImageToDataUrl(file, 520, 0.62, 160000);
+        }
+        compressedList.push(compressed);
+      }
+      setFormState((prev) => {
+        const prevList =
+          prev.imageUrls && prev.imageUrls.length > 0
+            ? prev.imageUrls
+            : prev.imageUrl
+            ? [prev.imageUrl]
+            : [];
+        const merged = [...prevList, ...compressedList].slice(0, 5);
+        return {
+          ...prev,
+          imageUrls: merged,
+          imageUrl: merged[0] || '',
+        };
+      });
+      if (fileList.length > remainingSlots) {
+        setProductError(`Added ${remainingSlots} picture(s). Maximum is 5 pictures per product.`);
+      }
     } catch (err) {
       setProductError(
         err instanceof Error ? err.message : 'Unable to process product photo.'
@@ -834,6 +893,58 @@ export function AdminDashboard({
     } finally {
       setUploadingProductImg(false);
     }
+  };
+
+  const handleAddImageUrl = (urlOverride?: string) => {
+    const candidate = (urlOverride ?? imageUrlInput).trim();
+    if (!candidate) return;
+    const currentImages =
+      formState.imageUrls && formState.imageUrls.length > 0
+        ? formState.imageUrls
+        : formState.imageUrl
+        ? [formState.imageUrl]
+        : [];
+    if (currentImages.includes(candidate)) {
+      if (!urlOverride) setImageUrlInput('');
+      return;
+    }
+    if (currentImages.length >= 5) {
+      setProductError('Maximum of 5 pictures per product reached. Remove one first.');
+      return;
+    }
+    const nextImages = [...currentImages, candidate].slice(0, 5);
+    setFormState((prev) => ({
+      ...prev,
+      imageUrls: nextImages,
+      imageUrl: nextImages[0] || '',
+    }));
+    if (!urlOverride) setImageUrlInput('');
+    setProductError(null);
+  };
+
+  const handleSetMainProductImage = (idx: number) => {
+    setFormState((prev) => {
+      const list = [...(prev.imageUrls ?? [])];
+      if (idx <= 0 || idx >= list.length) return prev;
+      const [chosen] = list.splice(idx, 1);
+      const next = [chosen, ...list];
+      return {
+        ...prev,
+        imageUrls: next,
+        imageUrl: next[0] || '',
+      };
+    });
+  };
+
+  const handleRemoveProductImage = (idx: number) => {
+    setFormState((prev) => {
+      const next = (prev.imageUrls ?? []).filter((_, i) => i !== idx);
+      return {
+        ...prev,
+        imageUrls: next,
+        imageUrl: next[0] || '',
+      };
+    });
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
@@ -850,8 +961,31 @@ export function AdminDashboard({
         ? Math.round(Number(stockQtyText))
         : null;
 
+    const currentImages =
+      formState.imageUrls && formState.imageUrls.length > 0
+        ? formState.imageUrls
+        : formState.imageUrl
+        ? [formState.imageUrl]
+        : [];
+    const typedUrl = imageUrlInput.trim();
+    const combinedImages = [
+      ...currentImages,
+      ...(typedUrl && !currentImages.includes(typedUrl) ? [typedUrl] : []),
+    ]
+      .map((u) => u.trim())
+      .filter(Boolean)
+      .slice(0, 5);
+
+    if (combinedImages.length === 0) {
+      setProductError('Please upload at least 1 product picture or enter an image URL.');
+      setSavingProduct(false);
+      return;
+    }
+
     const payload: ProductInput = {
       ...formState,
+      imageUrl: combinedImages[0],
+      imageUrls: combinedImages,
       oldPriceNgn: parsedOld,
       stockQty: parsedStockQty,
       inStock:
@@ -863,7 +997,9 @@ export function AdminDashboard({
     const buildLocalProduct = (idOverride?: string): Product => {
       const cleanSub = isFashionCategoryName(payload.category)
         ? String(payload.subCategory ?? '').trim() || 'Bags, Shoes & Clothes'
-        : undefined;
+        : isBeautyCategoryName(payload.category)
+        ? String(payload.subCategory ?? '').trim() || 'Skin Care'
+        : String(payload.subCategory ?? '').trim() || undefined;
       const cleanSizes = String(payload.sizes ?? '').trim() || undefined;
       return {
         id: idOverride || generateSafeId('prod'),
@@ -874,7 +1010,8 @@ export function AdminDashboard({
         priceNgn: Math.round(Number(payload.priceNgn)),
         oldPriceNgn: parsedOld ?? undefined,
         description: payload.description.trim(),
-        imageUrl: payload.imageUrl.trim(),
+        imageUrl: combinedImages[0],
+        imageUrls: combinedImages,
         inStock: payload.inStock,
         stockQty: parsedStockQty ?? undefined,
         featured: payload.featured,
@@ -4161,9 +4298,18 @@ export function AdminDashboard({
                       required
                       maxLength={80}
                       value={formState.category}
-                      onChange={(e) =>
-                        setFormState({ ...formState, category: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const nextCat = e.target.value;
+                        setFormState((prev) => ({
+                          ...prev,
+                          category: nextCat,
+                          subCategory: isFashionCategoryName(nextCat)
+                            ? prev.subCategory || 'Bags, Shoes & Clothes'
+                            : isBeautyCategoryName(nextCat)
+                            ? prev.subCategory || 'Skin Care'
+                            : prev.subCategory,
+                        }));
+                      }}
                       placeholder="e.g. Electronics, Home, Beauty..."
                       className="w-full h-11 px-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
                     />
@@ -4177,7 +4323,19 @@ export function AdminDashboard({
                           ...prev,
                           category: nextCat,
                           subCategory: isFashionCategoryName(nextCat)
-                            ? prev.subCategory || 'Bags, Shoes & Clothes'
+                            ? FASHION_SUBCATEGORIES.includes(
+                                (prev.subCategory as (typeof FASHION_SUBCATEGORIES)[number]) ||
+                                  'Bags, Shoes & Clothes'
+                              )
+                              ? prev.subCategory || 'Bags, Shoes & Clothes'
+                              : 'Bags, Shoes & Clothes'
+                            : isBeautyCategoryName(nextCat)
+                            ? BEAUTY_SUBCATEGORIES.includes(
+                                (prev.subCategory as (typeof BEAUTY_SUBCATEGORIES)[number]) ||
+                                  'Skin Care'
+                              )
+                              ? prev.subCategory || 'Skin Care'
+                              : 'Skin Care'
                             : '',
                         }));
                       }}
@@ -4212,6 +4370,34 @@ export function AdminDashboard({
                       className="w-full h-11 px-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
                     >
                       {FASHION_SUBCATEGORIES.map((sub) => (
+                        <option key={sub} value={sub}>
+                          {sub}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {isBeautyCategoryName(formState.category) && (
+                  <div>
+                    <label
+                      htmlFor="prod-beauty-subcategory"
+                      className="block text-xs font-semibold text-[#1E122B] mb-1.5"
+                    >
+                      Beauty Sub-Category *
+                    </label>
+                    <select
+                      id="prod-beauty-subcategory"
+                      value={formState.subCategory || 'Skin Care'}
+                      onChange={(e) =>
+                        setFormState({
+                          ...formState,
+                          subCategory: e.target.value,
+                        })
+                      }
+                      className="w-full h-11 px-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
+                    >
+                      {BEAUTY_SUBCATEGORIES.map((sub) => (
                         <option key={sub} value={sub}>
                           {sub}
                         </option>
@@ -4316,73 +4502,117 @@ export function AdminDashboard({
               </div>
 
               <div className="space-y-2.5">
-                <label className="block text-xs font-semibold text-[#1E122B]">
-                  Product Picture (Upload or URL) *
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-[#1E122B]">
+                    Product Pictures (Up to 5 — First picture is Main)
+                  </label>
+                  <span className="text-[11px] font-medium text-[#6B5B7E] tabular-nums">
+                    {(formState.imageUrls ?? []).length}/5 added
+                  </span>
+                </div>
 
                 <input
                   ref={productFileRef}
                   type="file"
                   accept="image/*"
+                  multiple
                   onChange={(e) => void handleProductFileUpload(e)}
                   className="hidden"
                 />
 
                 <div className="flex flex-wrap items-center gap-3">
-                  {formState.imageUrl && (
-                    <img
-                      src={formState.imageUrl}
-                      alt="Product preview"
-                      referrerPolicy="no-referrer"
-                      className="w-16 h-16 rounded-lg object-cover border border-[#E2D6EE] bg-[#FAF8FB] shrink-0"
-                    />
-                  )}
                   <button
                     type="button"
-                    disabled={uploadingProductImg}
+                    disabled={
+                      uploadingProductImg ||
+                      (formState.imageUrls ?? []).length >= 5
+                    }
                     onClick={() => productFileRef.current?.click()}
-                    className="h-10 px-4 border-2 border-dashed border-[#5B21B6] bg-[#F4EFF8] hover:bg-[#EDE4F5] text-[#5B21B6] text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-2 cursor-pointer"
+                    className="h-10 px-4 border-2 border-dashed border-[#5B21B6] bg-[#F4EFF8] hover:bg-[#EDE4F5] disabled:opacity-50 text-[#5B21B6] text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-2 cursor-pointer"
                   >
                     <Upload className="w-4 h-4" />
                     <span>
                       {uploadingProductImg
                         ? 'Uploading...'
+                        : (formState.imageUrls ?? []).length > 0
+                        ? 'Add Another Picture from Device'
                         : 'Upload Picture from Device'}
                     </span>
                   </button>
                 </div>
 
-                <input
-                  id="prod-image"
-                  type="text"
-                  required
-                  value={
-                    formState.imageUrl.startsWith('data:')
-                      ? ''
-                      : formState.imageUrl
-                  }
-                  onChange={(e) =>
-                    setFormState({ ...formState, imageUrl: e.target.value })
-                  }
-                  placeholder={
-                    formState.imageUrl.startsWith('data:')
-                      ? 'Uploaded image ready (or paste an image URL to replace)'
-                      : 'Or paste image URL (https://...)'
-                  }
-                  className="w-full h-10 px-3.5 text-xs bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
-                />
+                {(formState.imageUrls ?? []).length > 0 && (
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5 pt-1">
+                    {(formState.imageUrls ?? []).map((imgUrl, idx) => (
+                      <div
+                        key={`prod-preview-${idx}`}
+                        className={`relative rounded-lg border-2 overflow-hidden bg-[#FAF8FB] ${
+                          idx === 0 ? 'border-[#5B21B6]' : 'border-[#E2D6EE]'
+                        }`}
+                      >
+                        <div className="aspect-square w-full overflow-hidden">
+                          <img
+                            src={imgUrl}
+                            alt={`Product picture ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        {idx === 0 ? (
+                          <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-[#5B21B6] text-white text-[10px] font-bold">
+                            Main
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSetMainProductImage(idx)}
+                            className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-white/95 border border-[#D4C3E8] text-[#1E122B] text-[10px] font-semibold hover:bg-[#F4EFF8] cursor-pointer"
+                          >
+                            Set Main
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveProductImage(idx)}
+                          aria-label={`Remove picture ${idx + 1}`}
+                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-white/95 text-[#842029] border border-[#F5C2C7] inline-flex items-center justify-center hover:bg-[#FDF2F4] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <input
+                    id="prod-image"
+                    type="text"
+                    value={imageUrlInput}
+                    onChange={(e) => setImageUrlInput(e.target.value)}
+                    placeholder="Optional: paste an image URL (https://...)"
+                    className="flex-1 h-10 px-3.5 text-xs bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
+                  />
+                  {imageUrlInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => handleAddImageUrl()}
+                      className="h-10 px-3 rounded-lg bg-[#F4EFF8] border border-[#D4C3E8] text-xs font-semibold text-[#5B21B6] hover:bg-[#EDE4F5] cursor-pointer whitespace-nowrap"
+                    >
+                      Add URL
+                    </button>
+                  )}
+                </div>
 
                 <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
                   {BOUTIQUE_GALLERY_PRESETS.slice(0, 12).map((preset) => (
                     <button
                       key={preset.url}
                       type="button"
-                      onClick={() =>
-                        setFormState({ ...formState, imageUrl: preset.url })
-                      }
-                      title={preset.label}
+                      onClick={() => handleAddImageUrl(preset.url)}
+                      title={`Add ${preset.label}`}
                       className={`relative aspect-square rounded-lg overflow-hidden border-2 cursor-pointer ${
-                        formState.imageUrl === preset.url
+                        (formState.imageUrls ?? []).includes(preset.url)
                           ? 'border-[#5B21B6]'
                           : 'border-transparent hover:border-[#D4C3E8]'
                       }`}

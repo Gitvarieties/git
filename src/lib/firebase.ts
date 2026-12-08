@@ -310,9 +310,27 @@ export interface ProductInput {
   oldPriceNgn?: number | null;
   description: string;
   imageUrl: string;
+  imageUrls?: string[];
   inStock: boolean;
   stockQty?: number | null;
   featured: boolean;
+}
+
+function normalizeImageUrls(primaryUrl: string, gallery?: string[]): string[] {
+  const combined = [
+    ...(Array.isArray(gallery) ? gallery : []),
+    primaryUrl,
+  ]
+    .map((u) => String(u ?? '').trim().slice(0, 750000))
+    .filter((u) => u.length >= 1);
+  const deduped: string[] = [];
+  for (const url of combined) {
+    if (!deduped.includes(url)) {
+      deduped.push(url);
+    }
+    if (deduped.length >= 5) break;
+  }
+  return deduped;
 }
 
 function sanitizeProductInput(input: ProductInput): {
@@ -324,6 +342,7 @@ function sanitizeProductInput(input: ProductInput): {
   oldPriceNgn: number | null;
   description: string;
   imageUrl: string;
+  imageUrls: string[];
   inStock: boolean;
   stockQty: number | null;
   featured: boolean;
@@ -367,10 +386,11 @@ function sanitizeProductInput(input: ProductInput): {
   }
 
   const description = input.description.trim().slice(0, 500);
-  const imageUrl = input.imageUrl.trim().slice(0, 750000);
-  if (imageUrl.length < 1) {
+  const imageUrls = normalizeImageUrls(input.imageUrl, input.imageUrls);
+  if (imageUrls.length < 1) {
     throw new Error('Please upload a product picture or enter an image URL.');
   }
+  const imageUrl = imageUrls[0];
 
   const resolvedInStock =
     stockQty !== null ? stockQty > 0 && Boolean(input.inStock) : Boolean(input.inStock);
@@ -384,6 +404,7 @@ function sanitizeProductInput(input: ProductInput): {
     oldPriceNgn,
     description,
     imageUrl,
+    imageUrls,
     inStock: resolvedInStock,
     stockQty,
     featured: Boolean(input.featured),
@@ -433,6 +454,13 @@ export async function fetchCatalogProducts(): Promise<Product[]> {
           ? Math.round(data.stockQty)
           : undefined;
       const reviews = parseProductReviews(data.reviews);
+      const primaryUrl = String(data.imageUrl ?? '');
+      const parsedGallery = Array.isArray(data.imageUrls)
+        ? normalizeImageUrls(
+            primaryUrl,
+            data.imageUrls.map((u) => String(u ?? ''))
+          )
+        : normalizeImageUrls(primaryUrl);
       return {
         id: docSnap.id,
         name: String(data.name ?? ''),
@@ -442,7 +470,8 @@ export async function fetchCatalogProducts(): Promise<Product[]> {
         priceNgn: Number(data.priceNgn ?? 0),
         oldPriceNgn: rawOld,
         description: String(data.description ?? ''),
-        imageUrl: String(data.imageUrl ?? ''),
+        imageUrl: parsedGallery[0] || primaryUrl,
+        imageUrls: parsedGallery.length > 0 ? parsedGallery : undefined,
         inStock: Boolean(data.inStock ?? true),
         stockQty: rawStockQty,
         featured: Boolean(data.featured ?? false),
@@ -508,6 +537,7 @@ export async function createProductInStore(input: ProductInput): Promise<Product
       oldPriceNgn: sanitized.oldPriceNgn ?? undefined,
       description: sanitized.description,
       imageUrl: sanitized.imageUrl,
+      imageUrls: sanitized.imageUrls,
       inStock: sanitized.inStock,
       stockQty: sanitized.stockQty ?? undefined,
       featured: sanitized.featured,
@@ -539,6 +569,7 @@ export async function updateProductInStore(
       oldPriceNgn: sanitized.oldPriceNgn ?? undefined,
       description: sanitized.description,
       imageUrl: sanitized.imageUrl,
+      imageUrls: sanitized.imageUrls,
       inStock: sanitized.inStock,
       stockQty: sanitized.stockQty ?? undefined,
       featured: sanitized.featured,
@@ -572,6 +603,7 @@ export async function seedStarterCatalog(
         typeof item.stockQty === 'number' && item.stockQty >= 0
           ? Math.round(item.stockQty)
           : null;
+      const gallery = normalizeImageUrls(item.imageUrl, item.imageUrls);
       const payload = {
         name: item.name.slice(0, 100),
         category: normalizeCategory(item.category),
@@ -583,7 +615,8 @@ export async function seedStarterCatalog(
             ? Math.round(item.oldPriceNgn)
             : null,
         description: item.description.slice(0, 500),
-        imageUrl: item.imageUrl.slice(0, 750000),
+        imageUrl: gallery[0] || item.imageUrl.slice(0, 750000),
+        imageUrls: gallery.length > 0 ? gallery : null,
         inStock: item.inStock,
         stockQty,
         featured: item.featured,
@@ -601,6 +634,7 @@ export async function seedStarterCatalog(
         oldPriceNgn: payload.oldPriceNgn ?? undefined,
         description: payload.description,
         imageUrl: payload.imageUrl,
+        imageUrls: payload.imageUrls ?? undefined,
         inStock: payload.inStock,
         stockQty: payload.stockQty ?? undefined,
         featured: payload.featured,
@@ -1075,12 +1109,23 @@ export async function updateOrderStatusInStore(
 ): Promise<void> {
   const safeId = orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
   const path = `orders/${safeId}`;
-  // Existing Firestore rules allow 'Confirmed - Preparing for Delivery' cleanly without rules modification
-  const firestoreStatus: OrderStatus =
-    status === 'Confirmed' ? 'Confirmed - Preparing for Delivery' : status;
+  const orderRef = doc(db, 'orders', safeId);
+
+  let existsInCloud = false;
   try {
-    await updateDoc(doc(db, 'orders', safeId), {
-      status: firestoreStatus,
+    const snap = await getDoc(orderRef);
+    existsInCloud = snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!existsInCloud) {
+    return;
+  }
+
+  try {
+    await updateDoc(orderRef, {
+      status,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

@@ -264,7 +264,10 @@ export function Footer({
 
         <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#C4B5D6]">
           <p>
-            © {new Date().getFullYear()} {storeSettings.brandName}, Lagos State, Nigeria. All rights reserved.
+            © {new Date().getFullYear()} {storeSettings.brandName}, Lagos State, Nigeria.{' '}
+            <span className="text-[#FCD34D] font-semibold">
+              Quality Products &bull; Great Prices
+            </span>
           </p>
           <p className="text-[#DFC484] font-medium text-center sm:text-right">
             {STORE_CONTACT.designerCredit}

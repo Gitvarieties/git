@@ -21,7 +21,7 @@ export const DEFAULT_BANNERS_CONFIG: BannersConfig = {
   popupFallbackTitle: 'GIT VARIETIES AND ESSENTIALS STORE',
   popupFallbackSubtitle:
     'Household Essentials, Fashion, Food Items, Grocery, Toiletries & More at affordable prices.',
-  popupButtonText: 'Shop Collection',
+  popupButtonText: 'Shop Now',
 };
 
 export const DEFAULT_PAGES_CONTENT: PagesContentConfig = {
@@ -49,9 +49,34 @@ export function loadBannersConfig(): BannersConfig {
     const raw = localStorage.getItem(BANNERS_STORAGE_KEY);
     if (!raw) return DEFAULT_BANNERS_CONFIG;
     const parsed = JSON.parse(raw) as Partial<BannersConfig>;
+    const legacyDefaultHeroUrls = new Set([
+      '/assets/aistudio/IMG-20261203-WA0039_67f93973.jpg',
+      '/assets/aistudio/IMG-20261208-WA7262_8d8a554d.jpg',
+      '/assets/aistudio/WA_1796728487555_2e957eef.jpeg',
+    ]);
+    const legacyDefaultPopups = new Set([
+      '/assets/aistudio/IMG-20261203-WA0039_67f93973.jpg',
+      '/assets/aistudio/IMG-20261208-WA7262_8d8a554d.jpg',
+      '/assets/aistudio/WA_1796728487555_2e957eef.jpeg',
+    ]);
+    const nextHeroImageUrl =
+      !parsed.heroImageUrl || legacyDefaultHeroUrls.has(parsed.heroImageUrl)
+        ? DEFAULT_BANNERS_CONFIG.heroImageUrl
+        : parsed.heroImageUrl;
+    const nextPopupImageUrl =
+      !parsed.popupImageUrl || legacyDefaultPopups.has(parsed.popupImageUrl)
+        ? DEFAULT_BANNERS_CONFIG.popupImageUrl
+        : parsed.popupImageUrl;
+    const nextPopupButtonText =
+      !parsed.popupButtonText || parsed.popupButtonText === 'Shop Collection'
+        ? DEFAULT_BANNERS_CONFIG.popupButtonText
+        : parsed.popupButtonText;
     return {
       ...DEFAULT_BANNERS_CONFIG,
       ...parsed,
+      heroImageUrl: nextHeroImageUrl,
+      popupImageUrl: nextPopupImageUrl,
+      popupButtonText: nextPopupButtonText,
     };
   } catch {
     return DEFAULT_BANNERS_CONFIG;

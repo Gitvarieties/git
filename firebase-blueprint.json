@@ -47,7 +47,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 750000,
-          "description": "Image path, HTTPS URL, or compressed uploaded image data URL"
+          "description": "Primary image path, HTTPS URL, or compressed uploaded image data URL"
+        },
+        "imageUrls": {
+          "type": "array",
+          "description": "Up to 5 product images (primary image first)"
         },
         "inStock": {
           "type": "boolean",
@@ -332,6 +336,7 @@
           "type": "string",
           "enum": [
             "Pending",
+            "Confirmed",
             "Processing",
             "Shipped",
             "Delivered",

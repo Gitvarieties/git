@@ -14,6 +14,21 @@ export function isFashionCategoryName(category: string): boolean {
   return /fashion/i.test(category);
 }
 
+export type BeautySubCategory =
+  | 'All Beauty'
+  | 'Skin Care'
+  | 'Makeup'
+  | 'Hair Care';
+
+export const BEAUTY_SUBCATEGORIES: Exclude<
+  BeautySubCategory,
+  'All Beauty'
+>[] = ['Skin Care', 'Makeup', 'Hair Care'];
+
+export function isBeautyCategoryName(category: string): boolean {
+  return /beauty/i.test(category);
+}
+
 export const NATIVE_WEAR_KEYWORDS_REGEX =
   /\bankara\b|\bwax\b|aso[\s-]*oke|\bgele\b|\blace\b|\bsenator\b|\bagbada\b|\bboubou\b|\bkaftan\b|buba\s*&\s*sokoto|iro\s*&\s*buba|\biro\b|\bsokoto\b|native\s*wear/i;
 
@@ -119,6 +134,7 @@ export interface Product {
   oldPriceNgn?: number;
   description: string;
   imageUrl: string;
+  imageUrls?: string[];
   inStock: boolean;
   stockQty?: number;
   featured: boolean;
@@ -337,8 +353,8 @@ export const STORE_CONTACT = {
   brandName: 'Git Varieties and Essentials Store',
   tagline: 'Shop Smart, Live Better',
   logoPath: '/assets/aistudio/IMG-20261203-WA8329_8f721739.jpg',
-  welcomePopupImagePath: '/assets/aistudio/IMG-20261203-WA0039_67f93973.jpg',
-  heroImagePath: '/assets/aistudio/IMG-20261203-WA0039_67f93973.jpg',
+  welcomePopupImagePath: '/assets/aistudio/Welcome-popup_e45103f1.jpg',
+  heroImagePath: '/assets/aistudio/New-homepage-design_bf13c1d2.jpg',
   address: '8, Abiodun Aina, Abule Taylor, Lagos State, Nigeria',
   phones: ['09164030736', '09075552097'],
   whatsappNumberDisplay: '09164030736',

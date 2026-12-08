@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { ArrowRight, Lock, X } from 'lucide-react';
+import { Lock, X } from 'lucide-react';
 import { AboutPage } from './components/AboutPage';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BlogPage } from './components/BlogPage';
@@ -12,6 +12,7 @@ import { Footer } from './components/Footer';
 import { GitAssistant } from './components/GitAssistant';
 import { Header, type ActivePage } from './components/Header';
 import { HomeRichSections } from './components/HomeRichSections';
+import { HomeShowcaseHero } from './components/HomeShowcaseHero';
 import { LagosClockBar } from './components/LagosClockBar';
 import {
   PrivacyPolicyPage,
@@ -23,7 +24,6 @@ import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { SignInPage } from './components/SignInPage';
 import { SignUpPage } from './components/SignUpPage';
-import { WhatsAppIcon } from './components/SocialIcons';
 import { WelcomeModal } from './components/WelcomeModal';
 import { type BlogPost } from './data/blogPosts';
 import { INITIAL_PRODUCTS } from './data/initialProducts';
@@ -53,12 +53,15 @@ import {
   loadPagesContent,
 } from './lib/storeContent';
 import {
+  BEAUTY_SUBCATEGORIES,
   DEFAULT_CATEGORY_SHOWCASE,
   DEFAULT_STORE_SETTINGS,
+  isBeautyCategoryName,
   isFashionCategoryName,
   isNativeWearProduct,
   STORE_CONTACT,
   type BannersConfig,
+  type BeautySubCategory,
   type CartItem,
   type CategoryShowcaseItem,
   type FashionSubCategory,
@@ -73,6 +76,28 @@ import {
 const ADMIN_EMAIL = 'gitvarieties@gmail.com';
 
 const LOCAL_REVIEWS_KEY = 'git_varieties_product_reviews';
+const WELCOME_SEEN_KEY = 'git_varieties_welcome_seen';
+
+function hasSeenWelcomeThisVisit(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.sessionStorage.getItem(WELCOME_SEEN_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function markWelcomeSeenThisVisit(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(WELCOME_SEEN_KEY, '1');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 interface ParsedRoute {
   page: ActivePage;
@@ -191,13 +216,18 @@ function StorefrontApp() {
     initialRoute.section === 'shop' ? 'shop' : 'home'
   );
   const [popupClosed, setPopupClosed] = useState<boolean>(
-    () => initialRoute.page !== 'home' || initialRoute.section === 'shop'
+    () =>
+      initialRoute.page !== 'home' ||
+      initialRoute.section === 'shop' ||
+      hasSeenWelcomeThisVisit()
   );
   const showWelcome = activePage === 'home' && !popupClosed;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'All' | ProductCategory>('All');
   const [fashionSubCategory, setFashionSubCategory] =
     useState<FashionSubCategory>('All Fashion');
+  const [beautySubCategory, setBeautySubCategory] =
+    useState<BeautySubCategory>('All Beauty');
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -462,6 +492,8 @@ function StorefrontApp() {
 
   const isViewingFashion =
     selectedCategory !== 'All' && isFashionCategoryName(selectedCategory);
+  const isViewingBeauty =
+    selectedCategory !== 'All' && isBeautyCategoryName(selectedCategory);
 
   const generalPublicProducts = useMemo(
     () => rawProducts.filter((item) => !isNativeWearProduct(item)),
@@ -480,6 +512,14 @@ function StorefrontApp() {
     return DEFAULT_CATEGORY_SHOWCASE;
   }, [firestoreCategories, localCategoriesOverride]);
 
+  const filterChipCategories = useMemo(() => {
+    const list: string[] = activeCategories.map((c) => c.category);
+    if (!list.some((c) => isBeautyCategoryName(c))) {
+      list.push('Beauty');
+    }
+    return ['All', ...list];
+  }, [activeCategories]);
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rawProducts.filter((item) => {
@@ -491,6 +531,16 @@ function StorefrontApp() {
         } else {
           // Rule 3: All Fashion & Bags, Shoes & Clothes exclude Ankara, Aso-Oke, Lace, Senator, Agbada
           if (!isFashionCategoryName(item.category) || nativeItem) return false;
+        }
+      } else if (isViewingBeauty) {
+        if (!isBeautyCategoryName(item.category) || nativeItem) return false;
+        if (beautySubCategory !== 'All Beauty') {
+          if (
+            (item.subCategory ?? '').trim().toLowerCase() !==
+            beautySubCategory.toLowerCase()
+          ) {
+            return false;
+          }
         }
       } else if (selectedCategory === 'All') {
         // Rule 3: Home / Featured / All Store Products exclude Native Wears
@@ -508,7 +558,15 @@ function StorefrontApp() {
         item.description.toLowerCase().includes(q)
       );
     });
-  }, [rawProducts, selectedCategory, isViewingFashion, fashionSubCategory, searchQuery]);
+  }, [
+    rawProducts,
+    selectedCategory,
+    isViewingFashion,
+    fashionSubCategory,
+    isViewingBeauty,
+    beautySubCategory,
+    searchQuery,
+  ]);
 
   const totalCartCount = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
@@ -709,6 +767,7 @@ function StorefrontApp() {
   ) => {
     setSelectedCategory(cat);
     setFashionSubCategory('All Fashion');
+    setBeautySubCategory('All Beauty');
     if (scrollToProducts) {
       window.setTimeout(() => {
         const el = document.getElementById('products-grid');
@@ -928,61 +987,13 @@ function StorefrontApp() {
             {/* Live Digital Clock Bar: Below Search Bar, Above Hero Banner */}
             <LagosClockBar />
 
-            {/* Section 1: Boutique Hero Banner */}
-            <section className="border-b border-[#E8DFF0] bg-white">
-              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 lg:py-12">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-12 items-center">
-                  <div className="order-2 lg:order-1 lg:col-span-6 flex flex-col justify-center">
-                    <p className="text-xs uppercase tracking-[0.18em] text-[#9A6E15] font-semibold mb-3">
-                      {bannersConfig.heroEyebrow}
-                    </p>
-                    <h1
-                      className="font-display font-semibold text-[#1E122B] leading-[1.12] tracking-tight mb-4"
-                      style={{
-                        fontSize: 'clamp(2.15rem, 3.6vw, 3.45rem)',
-                        textWrap: 'balance',
-                      }}
-                    >
-                      {bannersConfig.heroTitle}
-                    </h1>
-                    <p className="text-base text-[#57486B] leading-relaxed max-w-xl mb-7">
-                      {bannersConfig.heroSubtitle}
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-3.5">
-                      <a
-                        href="#catalog"
-                        className="h-11 px-6 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-                      >
-                        <span>{bannersConfig.heroPrimaryButtonText}</span>
-                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                      </a>
-
-                      <a
-                        href={storeSettings.whatsappUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="h-11 px-5 border border-[#D4C3E8] bg-[#FAF8FB] text-[#1E122B] text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-                      >
-                        <WhatsAppIcon className="w-4 h-4 text-[#15803D]" />
-                        <span>WhatsApp Concierge</span>
-                      </a>
-                    </div>
-                  </div>
-
-                  <div className="order-1 lg:order-2 lg:col-span-6 flex justify-center lg:justify-end">
-                    <div className="w-full max-w-[460px] aspect-square rounded-2xl overflow-hidden border border-[#E8DFF0] shadow-md bg-[#FAF8FB]">
-                      <img
-                        src={bannersConfig.heroImageUrl || STORE_CONTACT.heroImagePath}
-                        alt={`${storeSettings.brandName} Flyer Banner`}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover block"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
+            {/* Section 1: Clean Storefront Hero Matching Design 1 */}
+            <HomeShowcaseHero
+              storeSettings={storeSettings}
+              heroImageUrl={bannersConfig.heroImageUrl}
+              onSelectCategory={(cat) => handleSelectCategory(cat, true)}
+              onShopNow={() => handleNavigate('home', 'products-grid')}
+            />
 
             {/* Horizontal Scroll Category Chips Bar */}
             <section
@@ -995,27 +1006,25 @@ function StorefrontApp() {
                   aria-label="Shop by Category Chips"
                   className="flex items-center gap-2 overflow-x-auto pb-1"
                 >
-                  {(['All', ...activeCategories.map((c) => c.category)] as const).map(
-                    (cat) => {
-                      const isActive = selectedCategory === cat;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          onClick={() => handleSelectCategory(cat, true)}
-                          className={`px-4 py-2 text-xs sm:text-sm font-semibold rounded-full border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                            isActive
-                              ? 'bg-[#5B21B6] text-white border-[#5B21B6] shadow-xs'
-                              : 'bg-white text-[#4A3B5C] border-[#E2D6EE] hover:border-[#5B21B6] hover:text-[#1E122B]'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    }
-                  )}
+                  {filterChipCategories.map((cat) => {
+                    const isActive = selectedCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => handleSelectCategory(cat, true)}
+                        className={`px-4 py-2 text-xs sm:text-sm font-semibold rounded-full border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                          isActive
+                            ? 'bg-[#5B21B6] text-white border-[#5B21B6] shadow-xs'
+                            : 'bg-white text-[#4A3B5C] border-[#E2D6EE] hover:border-[#5B21B6] hover:text-[#1E122B]'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </section>
@@ -1112,6 +1121,8 @@ function StorefrontApp() {
                         : isViewingFashion &&
                           fashionSubCategory === 'Bags, Shoes & Clothes'
                         ? 'Fashion · Bags, Shoes & Clothes'
+                        : isViewingBeauty && beautySubCategory !== 'All Beauty'
+                        ? `${selectedCategory} · ${beautySubCategory}`
                         : selectedCategory}
                     </h2>
                     <p className="text-xs sm:text-sm text-[#57486B] mt-0.5">
@@ -1182,6 +1193,33 @@ function StorefrontApp() {
                         </button>
                       </p>
                     )}
+                  </div>
+                )}
+
+                {/* Beauty Sub-Category Dropdown: Skin Care, Makeup, Hair Care */}
+                {isViewingBeauty && (
+                  <div className="p-3 rounded-xl bg-white border border-[#E8DFF0] flex flex-wrap items-center gap-3">
+                    <label
+                      htmlFor="store-beauty-subcategory"
+                      className="text-xs sm:text-sm font-semibold text-[#1E122B]"
+                    >
+                      Beauty Subcategory:
+                    </label>
+                    <select
+                      id="store-beauty-subcategory"
+                      value={beautySubCategory}
+                      onChange={(e) =>
+                        setBeautySubCategory(e.target.value as BeautySubCategory)
+                      }
+                      className="h-9 px-3 text-xs sm:text-sm font-semibold bg-[#FAF8FB] text-[#1E122B] border border-[#D4C3E8] rounded-lg focus:outline-none focus:border-[#5B21B6]"
+                    >
+                      <option value="All Beauty">All Beauty</option>
+                      {BEAUTY_SUBCATEGORIES.map((sub) => (
+                        <option key={sub} value={sub}>
+                          {sub}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
               </div>
@@ -1315,9 +1353,11 @@ function StorefrontApp() {
         isOpen={showWelcome}
         bannersConfig={bannersConfig}
         onClose={() => {
+          markWelcomeSeenThisVisit();
           setPopupClosed(true);
         }}
         onShopCollection={() => {
+          markWelcomeSeenThisVisit();
           setPopupClosed(true);
           handleNavigate('home', 'products-grid');
         }}

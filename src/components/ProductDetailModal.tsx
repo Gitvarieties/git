@@ -22,6 +22,7 @@ export function ProductDetailModal({
   onSubmitReview,
 }: ProductDetailModalProps) {
   const [imgError, setImgError] = useState(false);
+  const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
   const [author, setAuthor] = useState(defaultAuthorName);
@@ -32,6 +33,7 @@ export function ProductDetailModal({
 
   useEffect(() => {
     setImgError(false);
+    setSelectedImageIdx(0);
     setRating(5);
     setHoverRating(0);
     setAuthor(defaultAuthorName);
@@ -41,6 +43,17 @@ export function ProductDetailModal({
   }, [product?.id, defaultAuthorName]);
 
   if (!product) return null;
+
+  const galleryImages = Array.from(
+    new Set(
+      [product.imageUrl, ...(product.imageUrls ?? [])]
+        .map((url) => String(url ?? '').trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 5);
+  const safeImageIdx =
+    selectedImageIdx < galleryImages.length ? selectedImageIdx : 0;
+  const activeImageUrl = galleryImages[safeImageIdx] || '';
 
   const reviews = product.reviews ?? [];
   const averageRating =
@@ -93,22 +106,60 @@ export function ProductDetailModal({
         </button>
 
         <div className="grid grid-cols-1 md:grid-cols-2">
-          {/* Left: Product Image */}
-          <div className="aspect-[4/3] md:aspect-auto md:min-h-[340px] bg-[#F4EFF8]">
-            {!imgError && product.imageUrl ? (
-              <img
-                src={product.imageUrl}
-                alt={product.name}
-                referrerPolicy="no-referrer"
-                onError={() => setImgError(true)}
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="w-full h-full min-h-[260px] flex flex-col items-center justify-center p-8 text-center">
-                <Sparkles className="w-8 h-8 text-[#9A6E15] mb-2" aria-hidden="true" />
-                <span className="font-display text-base font-semibold text-[#1E122B]">
-                  {product.name}
-                </span>
+          {/* Left: Product Image & Thumbnails */}
+          <div className="bg-[#F4EFF8] flex flex-col">
+            <div className="aspect-[4/3] md:flex-1 md:min-h-[300px] w-full overflow-hidden">
+              {!imgError && activeImageUrl ? (
+                <img
+                  src={activeImageUrl}
+                  alt={product.name}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgError(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full min-h-[260px] flex flex-col items-center justify-center p-8 text-center">
+                  <Sparkles className="w-8 h-8 text-[#9A6E15] mb-2" aria-hidden="true" />
+                  <span className="font-display text-base font-semibold text-[#1E122B]">
+                    {product.name}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {galleryImages.length > 1 && (
+              <div
+                className="flex items-center gap-2 p-3 bg-white border-t border-[#E8DFF0] overflow-x-auto"
+                role="group"
+                aria-label="Product picture thumbnails"
+              >
+                {galleryImages.map((imgSrc, idx) => {
+                  const isActive = idx === safeImageIdx;
+                  return (
+                    <button
+                      key={`${product.id}-thumb-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedImageIdx(idx);
+                        setImgError(false);
+                      }}
+                      aria-label={`View picture ${idx + 1} of ${product.name}`}
+                      aria-pressed={isActive}
+                      className={`w-14 h-14 shrink-0 rounded-lg overflow-hidden border-2 transition-all cursor-pointer bg-[#F4EFF8] ${
+                        isActive
+                          ? 'border-[#5B21B6] ring-2 ring-[#C9972C]/70'
+                          : 'border-[#E2D6EE] opacity-80 hover:opacity-100 hover:border-[#5B21B6]'
+                      }`}
+                    >
+                      <img
+                        src={imgSrc}
+                        alt={`${product.name} thumbnail ${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
