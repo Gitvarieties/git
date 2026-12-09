@@ -66,6 +66,8 @@ import {
   BEAUTY_SUBCATEGORIES,
   DEFAULT_CATEGORY_SHOWCASE,
   DEFAULT_STORE_SETTINGS,
+  findCategoryBySlug,
+  getCategorySlug,
   isBeautyCategoryName,
   isFashionCategoryName,
   isNativeWearProduct,
@@ -113,57 +115,67 @@ function markWelcomeSeenThisVisit(): void {
 interface ParsedRoute {
   page: ActivePage;
   blogSlug: string | null;
+  categorySlug: string | null;
   section: 'home' | 'shop';
 }
 
 function parseRouteFromPathname(): ParsedRoute {
   if (typeof window === 'undefined') {
-    return { page: 'home', blogSlug: null, section: 'home' };
+    return { page: 'home', blogSlug: null, categorySlug: null, section: 'home' };
   }
   const raw = window.location.pathname.replace(/\/+$/, '') || '/';
   const lower = raw.toLowerCase();
 
   if (lower === '/admin' || lower.startsWith('/admin/')) {
-    return { page: 'admin', blogSlug: null, section: 'home' };
+    return { page: 'admin', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/signin' || lower.startsWith('/signin/')) {
-    return { page: 'signin', blogSlug: null, section: 'home' };
+    return { page: 'signin', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/signup' || lower.startsWith('/signup/')) {
-    return { page: 'signup', blogSlug: null, section: 'home' };
+    return { page: 'signup', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/contact') {
-    return { page: 'contact', blogSlug: null, section: 'home' };
+    return { page: 'contact', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/me') {
-    return { page: 'me', blogSlug: null, section: 'home' };
+    return { page: 'me', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/about') {
-    return { page: 'about', blogSlug: null, section: 'home' };
+    return { page: 'about', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/privacy-policy') {
-    return { page: 'privacy', blogSlug: null, section: 'home' };
+    return { page: 'privacy', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/cookie-policy') {
-    return { page: 'cookies', blogSlug: null, section: 'home' };
+    return { page: 'cookies', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/terms') {
-    return { page: 'terms', blogSlug: null, section: 'home' };
+    return { page: 'terms', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/shipping-and-returns') {
-    return { page: 'shipping', blogSlug: null, section: 'home' };
+    return { page: 'shipping', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower === '/blog') {
-    return { page: 'blog', blogSlug: null, section: 'home' };
+    return { page: 'blog', blogSlug: null, categorySlug: null, section: 'home' };
   }
   if (lower.startsWith('/blog/')) {
     const slug = decodeURIComponent(raw.slice('/blog/'.length)).trim();
-    return { page: 'blog', blogSlug: slug || null, section: 'home' };
+    return { page: 'blog', blogSlug: slug || null, categorySlug: null, section: 'home' };
+  }
+  if (lower.startsWith('/category/')) {
+    const slug = decodeURIComponent(raw.slice('/category/'.length)).trim();
+    return {
+      page: 'home',
+      blogSlug: null,
+      categorySlug: slug || null,
+      section: 'shop',
+    };
   }
   if (lower === '/shop') {
-    return { page: 'home', blogSlug: null, section: 'shop' };
+    return { page: 'home', blogSlug: null, categorySlug: null, section: 'shop' };
   }
-  return { page: 'home', blogSlug: null, section: 'home' };
+  return { page: 'home', blogSlug: null, categorySlug: null, section: 'home' };
 }
 
 function getPathForRoute(
@@ -234,7 +246,12 @@ function StorefrontApp() {
   );
   const showWelcome = activePage === 'home' && !popupClosed;
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<'All' | ProductCategory>('All');
+  const [selectedCategory, setSelectedCategory] = useState<'All' | ProductCategory>(
+    () =>
+      initialRoute.categorySlug
+        ? findCategoryBySlug(initialRoute.categorySlug) ?? 'All'
+        : 'All'
+  );
   const [fashionSubCategory, setFashionSubCategory] =
     useState<FashionSubCategory>('All Fashion');
   const [beautySubCategory, setBeautySubCategory] =
@@ -435,6 +452,14 @@ function StorefrontApp() {
       setActivePage(next.page);
       setActiveBlogSlug(next.blogSlug);
       setActiveHomeSection(next.section);
+      if (next.categorySlug) {
+        const matched = findCategoryBySlug(next.categorySlug);
+        setSelectedCategory(matched ?? 'All');
+        setFashionSubCategory('All Fashion');
+        setBeautySubCategory('All Beauty');
+      } else if (next.page === 'home' && next.section === 'home') {
+        setSelectedCategory('All');
+      }
       if (next.page === 'home') {
         setActiveBottomTab(next.section === 'shop' ? 'shop' : 'home');
       }
@@ -486,6 +511,8 @@ function StorefrontApp() {
       document.title = `My Account | ${brand}`;
     } else if (activePage === 'admin') {
       document.title = `Admin Dashboard | ${brand}`;
+    } else if (activePage === 'home' && selectedCategory !== 'All') {
+      document.title = `${selectedCategory} | ${brand}`;
     } else if (activeHomeSection === 'shop') {
       document.title = `Shop All Products | ${brand}`;
     } else {
@@ -495,6 +522,7 @@ function StorefrontApp() {
     activePage,
     activeBlogSlug,
     activeHomeSection,
+    selectedCategory,
     blogPosts,
     storeSettings.brandName,
     storeSettings.tagline,
@@ -613,11 +641,28 @@ function StorefrontApp() {
     (!localCategoriesOverride || localCategoriesOverride.length === 0);
 
   const activeCategories: CategoryShowcaseItem[] = useMemo(() => {
-    if (firestoreCategories.length > 0) return firestoreCategories;
-    if (localCategoriesOverride && localCategoriesOverride.length > 0) {
-      return localCategoriesOverride;
+    const base =
+      firestoreCategories.length > 0
+        ? firestoreCategories
+        : localCategoriesOverride && localCategoriesOverride.length > 0
+        ? localCategoriesOverride
+        : DEFAULT_CATEGORY_SHOWCASE;
+    const seen = new Set(base.map((c) => c.category.trim().toLowerCase()));
+    const missingDefaults = DEFAULT_CATEGORY_SHOWCASE.filter(
+      (def) => !seen.has(def.category.trim().toLowerCase())
+    );
+    if (missingDefaults.length === 0) return base;
+    const andMuchMoreIdx = base.findIndex(
+      (c) => c.category.trim().toLowerCase() === 'and much more'
+    );
+    if (andMuchMoreIdx === -1) {
+      return [...base, ...missingDefaults];
     }
-    return DEFAULT_CATEGORY_SHOWCASE;
+    return [
+      ...base.slice(0, andMuchMoreIdx),
+      ...missingDefaults,
+      ...base.slice(andMuchMoreIdx),
+    ];
   }, [firestoreCategories, localCategoriesOverride]);
 
   const filterChipCategories = useMemo(() => {
@@ -832,6 +877,12 @@ function StorefrontApp() {
         : 'home';
     setActiveHomeSection(nextHomeSection);
 
+    if (targetPage === 'home' && !sectionId) {
+      setSelectedCategory('All');
+      setFashionSubCategory('All Fashion');
+      setBeautySubCategory('All Beauty');
+    }
+
     const nextPath = getPathForRoute(
       targetPage,
       targetPage === 'blog' ? null : undefined,
@@ -877,6 +928,21 @@ function StorefrontApp() {
     setSelectedCategory(cat);
     setFashionSubCategory('All Fashion');
     setBeautySubCategory(beautySub ?? 'All Beauty');
+    if (activePage === 'home') {
+      const nextPath =
+        cat === 'All'
+          ? activeHomeSection === 'shop'
+            ? '/shop'
+            : '/'
+          : `/category/${encodeURIComponent(getCategorySlug(cat))}`;
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+      if (cat !== 'All') {
+        setActiveHomeSection('shop');
+        setActiveBottomTab('shop');
+      }
+    }
     if (scrollToProducts) {
       window.setTimeout(() => {
         const el = document.getElementById('products-grid');
@@ -1251,15 +1317,39 @@ function StorefrontApp() {
                     </p>
                   </div>
 
-                  {selectedCategory !== 'All' && (
-                    <button
-                      type="button"
-                      onClick={() => handleSelectCategory('All', false)}
-                      className="self-start sm:self-auto text-xs sm:text-sm font-semibold text-[#5B21B6] hover:underline cursor-pointer"
-                    >
-                      Clear category filter
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="shop-category-filter"
+                        className="text-xs font-semibold text-[#57486B] whitespace-nowrap"
+                      >
+                        Category:
+                      </label>
+                      <select
+                        id="shop-category-filter"
+                        aria-label="Filter products by category"
+                        value={selectedCategory}
+                        onChange={(e) => handleSelectCategory(e.target.value, false)}
+                        className="h-9 px-3 text-xs sm:text-sm font-semibold bg-white text-[#1E122B] border border-[#D4C3E8] rounded-lg focus:outline-none focus:border-[#5B21B6] cursor-pointer max-w-[230px]"
+                      >
+                        {filterChipCategories.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat === 'All' ? 'All Categories' : cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {selectedCategory !== 'All' && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectCategory('All', false)}
+                        className="text-xs sm:text-sm font-semibold text-[#5B21B6] hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        Clear filter
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Fashion Sub-Categories: [All Fashion] [Native Wears] [Bags, Shoes & Clothes] */}
@@ -1369,15 +1459,19 @@ function StorefrontApp() {
               ) : filteredProducts.length === 0 ? (
                 <div className="bg-white border border-[#E8DFF0] rounded-xl p-12 text-center">
                   <h3 className="font-display text-xl font-semibold text-[#1E122B] mb-2">
-                    No matching products found
+                    {selectedCategory !== 'All' && searchQuery.trim() === ''
+                      ? 'No products yet'
+                      : 'No matching products found'}
                   </h3>
                   <p className="text-sm text-[#57486B] mb-5">
-                    Try another keyword or reset your category filter to view all {storeSettings.brandName} items.
+                    {selectedCategory !== 'All' && searchQuery.trim() === ''
+                      ? `No products yet in ${selectedCategory}. Check back soon or explore our other ${storeSettings.brandName} categories.`
+                      : `Try another keyword or reset your category filter to view all ${storeSettings.brandName} items.`}
                   </p>
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedCategory('All');
+                      handleSelectCategory('All', false);
                       setSearchQuery('');
                     }}
                     className="px-5 py-2.5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] cursor-pointer"

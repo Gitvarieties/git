@@ -182,6 +182,38 @@ function SkincareIcon() {
   );
 }
 
+function SportsFitnessIcon() {
+  return (
+    <svg viewBox="0 0 64 64" fill="none" className="w-6 h-6 sm:w-7 sm:h-7" aria-hidden="true">
+      <rect x="10" y="23" width="6" height="18" rx="2" fill="#4C1D95" />
+      <rect x="17" y="19" width="6" height="26" rx="2" fill="#5B21B6" />
+      <rect x="23" y="29" width="18" height="6" rx="1.5" fill="#C9972C" />
+      <rect x="41" y="19" width="6" height="26" rx="2" fill="#5B21B6" />
+      <rect x="48" y="23" width="6" height="18" rx="2" fill="#4C1D95" />
+    </svg>
+  );
+}
+
+function ToysGamesIcon() {
+  return (
+    <svg viewBox="0 0 64 64" fill="none" className="w-6 h-6 sm:w-7 sm:h-7" aria-hidden="true">
+      <rect
+        x="12"
+        y="22"
+        width="40"
+        height="24"
+        rx="10"
+        fill="#4C1D95"
+      />
+      <path d="M22 29V39M17 34H27" stroke="#FFFFFF" strokeWidth="2.8" strokeLinecap="round" />
+      <circle cx="40" cy="31" r="2.6" fill="#FCD34D" />
+      <circle cx="45" cy="36" r="2.6" fill="#FFFFFF" />
+      <path d="M32 22V15" stroke="#C9972C" strokeWidth="2.6" strokeLinecap="round" />
+      <circle cx="32" cy="14" r="2.5" fill="#C9972C" />
+    </svg>
+  );
+}
+
 function AndMuchMoreIcon() {
   return (
     <svg viewBox="0 0 64 64" fill="none" className="w-6 h-6 sm:w-7 sm:h-7" aria-hidden="true">
@@ -220,7 +252,7 @@ const WHAT_WE_SELL_CATEGORIES: WhatWeSellItem[] = [
     targetCategory: 'Grocery',
     icon: <GroceryIcon />,
   },
-  // Row 2: Toiletries, Beauty, Skincare, And Much More
+  // Row 2: Toiletries, Beauty, Skincare, Sports and Fitness
   {
     label: 'Toiletries',
     targetCategory: 'Toiletries',
@@ -236,6 +268,17 @@ const WHAT_WE_SELL_CATEGORIES: WhatWeSellItem[] = [
     targetCategory: 'Beauty',
     beautySub: 'Skin Care',
     icon: <SkincareIcon />,
+  },
+  {
+    label: 'Sports and Fitness',
+    targetCategory: 'Sports and Fitness',
+    icon: <SportsFitnessIcon />,
+  },
+  // Row 3: Toys and Games, And Much More
+  {
+    label: 'Toys and Games',
+    targetCategory: 'Toys and Games',
+    icon: <ToysGamesIcon />,
   },
   {
     label: 'And Much More',

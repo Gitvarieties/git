@@ -58,6 +58,8 @@ export const DEFAULT_PRODUCT_CATEGORIES: ProductCategory[] = [
   'Food Items',
   'Grocery',
   'Toiletries',
+  'Sports and Fitness',
+  'Toys and Games',
   'And Much More',
 ];
 
@@ -105,16 +107,57 @@ export const DEFAULT_CATEGORY_SHOWCASE: CategoryShowcaseItem[] = [
     sortOrder: 4,
   },
   {
+    id: 'cat-sports-fitness',
+    category: 'Sports and Fitness',
+    shortLabel: 'Sports & Fitness',
+    subtitle: 'Gym bottles, yoga mats, dumbbells, skipping ropes & fitness gear',
+    imageUrl: '/src/assets/images/cat_sports_fitness_1796818029345.jpg',
+    sortOrder: 5,
+  },
+  {
+    id: 'cat-toys-games',
+    category: 'Toys and Games',
+    shortLabel: 'Toys & Games',
+    subtitle: 'Board games, educational puzzles, plush toys & family fun',
+    imageUrl: '/src/assets/images/cat_toys_games_1796818029448.jpg',
+    sortOrder: 6,
+  },
+  {
     id: 'cat-and-much-more',
     category: 'And Much More',
     shortLabel: 'And Much More',
     subtitle: 'Gift hampers, accessories, home accents & bundles',
     imageUrl: '/src/assets/images/cat_variety_more_1796466400895.jpg',
-    sortOrder: 5,
+    sortOrder: 7,
   },
 ];
 
 export const CATEGORY_SHOWCASE = DEFAULT_CATEGORY_SHOWCASE;
+
+export function getCategorySlug(category: string): string {
+  return category
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, 'and')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function findCategoryBySlug(
+  slug: string,
+  items: CategoryShowcaseItem[] = DEFAULT_CATEGORY_SHOWCASE
+): string | null {
+  const clean = slug.trim().toLowerCase().replace(/^\/+|\/+$/g, '');
+  if (!clean) return null;
+  const fromShowcase = items.find((c) => getCategorySlug(c.category) === clean);
+  if (fromShowcase) return fromShowcase.category;
+  const fromDefaults = DEFAULT_CATEGORY_SHOWCASE.find(
+    (c) => getCategorySlug(c.category) === clean
+  );
+  if (fromDefaults) return fromDefaults.category;
+  if (clean === 'beauty') return 'Beauty';
+  return null;
+}
 
 export interface ProductReview {
   id: string;

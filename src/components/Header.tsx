@@ -83,7 +83,7 @@ export function Header({
                   onNavigate('home', 'catalog');
                 }
               }}
-              placeholder="Search Essentials, Fashion, Food, Grocery..."
+              placeholder="Search Essentials, Fashion, Food, Sports, Toys..."
               aria-label="Search products"
               className="w-full h-10 pl-9 pr-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg text-[#1E122B] placeholder:text-[#7A6B8D] focus:outline-none focus:border-[#5B21B6] focus:bg-white transition-colors"
             />

@@ -168,6 +168,8 @@ const STANDARD_PRODUCT_CATEGORIES = [
   'Food Items',
   'Grocery',
   'Toiletries',
+  'Sports and Fitness',
+  'Toys and Games',
   'And Much More',
 ];
 
