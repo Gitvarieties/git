@@ -35,6 +35,18 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import { INITIAL_PRODUCTS } from '../data/initialProducts';
 import {
+  clearQuotaCooldown,
+  FIRESTORE_PRICING_URL,
+  FIRESTORE_QUOTA_EVENT,
+  FIRESTORE_QUOTA_UPGRADE_URL,
+  invalidateCachedEntry,
+  isFirestoreQuotaError,
+  isQuotaCooldownActive,
+  markQuotaCooldown,
+  readCachedEntry,
+  writeCachedEntry,
+} from './firestoreCache';
+import {
   ADMIN_EMAIL,
   buildWhatsAppUrlFromDisplay,
   DEFAULT_CATEGORY_SHOWCASE,
@@ -52,6 +64,30 @@ import {
   type StoreSettings,
   type UserProfile,
 } from '../types';
+
+export {
+  clearQuotaCooldown,
+  FIRESTORE_PRICING_URL,
+  FIRESTORE_QUOTA_EVENT,
+  FIRESTORE_QUOTA_UPGRADE_URL,
+  isFirestoreQuotaError,
+  isQuotaCooldownActive,
+};
+
+const PRODUCTS_CACHE_KEY = 'git_varieties_cache_products';
+const CATEGORIES_CACHE_KEY = 'git_varieties_cache_categories';
+const SETTINGS_CACHE_KEY = 'git_varieties_cache_settings';
+const ADMIN_ORDERS_CACHE_KEY = 'git_varieties_cache_admin_orders';
+const CUSTOMERS_CACHE_KEY = 'git_varieties_cache_customers';
+const PRODUCTS_TTL_MS = 5 * 60 * 1000;
+const CATEGORIES_TTL_MS = 10 * 60 * 1000;
+const SETTINGS_TTL_MS = 10 * 60 * 1000;
+const ORDERS_TTL_MS = 2 * 60 * 1000;
+const CUSTOMERS_TTL_MS = 5 * 60 * 1000;
+const SAVED_TTL_MS = 3 * 60 * 1000;
+const PROFILE_TTL_MS = 5 * 60 * 1000;
+
+let hasRunStartupConnectionCheck = false;
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -93,6 +129,12 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  if (isFirestoreQuotaError(error)) {
+    markQuotaCooldown();
+    throw new Error(
+      'Firestore free-tier daily quota exceeded. Using local store data until daily reset at midnight Pacific.'
+    );
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -115,9 +157,15 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
+  if (hasRunStartupConnectionCheck || isQuotaCooldownActive()) return;
+  hasRunStartupConnectionCheck = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      return;
+    }
     if (
       error instanceof Error &&
       error.message.includes('the client is offline')
@@ -427,16 +475,26 @@ function parseProductReviews(raw: unknown): ProductReview[] {
     .filter((rev) => rev.comment.trim().length > 0);
 }
 
-export async function fetchCatalogProducts(): Promise<Product[]> {
+export async function fetchCatalogProducts(
+  forceRefresh = false
+): Promise<Product[]> {
+  if (!forceRefresh) {
+    const fresh = readCachedEntry<Product[]>(PRODUCTS_CACHE_KEY, PRODUCTS_TTL_MS);
+    if (fresh) return fresh;
+  }
+  if (isQuotaCooldownActive()) {
+    return readCachedEntry<Product[]>(PRODUCTS_CACHE_KEY, PRODUCTS_TTL_MS, true) ?? [];
+  }
+
   const path = 'products';
   try {
     const q = query(
       collection(db, path),
       orderBy('createdAt', 'desc'),
-      limit(100)
+      limit(60)
     );
     const snapshot = await getDocs(q);
-    return snapshot.docs.map((docSnap) => {
+    const list = snapshot.docs.map((docSnap) => {
       const data = docSnap.data();
       const rawOld =
         typeof data.oldPriceNgn === 'number' && data.oldPriceNgn > 0
@@ -479,7 +537,13 @@ export async function fetchCatalogProducts(): Promise<Product[]> {
         reviews: reviews.length > 0 ? reviews : undefined,
       };
     });
+    writeCachedEntry(PRODUCTS_CACHE_KEY, list);
+    return list;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      return readCachedEntry<Product[]>(PRODUCTS_CACHE_KEY, PRODUCTS_TTL_MS, true) ?? [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -512,6 +576,7 @@ export async function addProductReviewInStore(
       reviews: nextReviews,
       updatedAt: serverTimestamp(),
     });
+    invalidateCachedEntry(PRODUCTS_CACHE_KEY);
     return nextReviews;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -528,6 +593,7 @@ export async function createProductInStore(input: ProductInput): Promise<Product
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    invalidateCachedEntry(PRODUCTS_CACHE_KEY);
     return {
       id,
       name: sanitized.name,
@@ -560,6 +626,7 @@ export async function updateProductInStore(
       ...sanitized,
       updatedAt: serverTimestamp(),
     });
+    invalidateCachedEntry(PRODUCTS_CACHE_KEY);
     return {
       id: safeId,
       name: sanitized.name,
@@ -585,6 +652,7 @@ export async function deleteProductFromStore(productId: string): Promise<void> {
   const path = `products/${safeId}`;
   try {
     await deleteDoc(doc(db, 'products', safeId));
+    invalidateCachedEntry(PRODUCTS_CACHE_KEY);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -642,6 +710,7 @@ export async function seedStarterCatalog(
       });
     }
     await batch.commit();
+    writeCachedEntry(PRODUCTS_CACHE_KEY, created);
     return created;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -650,16 +719,35 @@ export async function seedStarterCatalog(
 
 /* ======================== CATEGORIES FIRESTORE ======================== */
 
-export async function fetchStoreCategories(): Promise<CategoryShowcaseItem[]> {
+export async function fetchStoreCategories(
+  forceRefresh = false
+): Promise<CategoryShowcaseItem[]> {
+  if (!forceRefresh) {
+    const fresh = readCachedEntry<CategoryShowcaseItem[]>(
+      CATEGORIES_CACHE_KEY,
+      CATEGORIES_TTL_MS
+    );
+    if (fresh) return fresh;
+  }
+  if (isQuotaCooldownActive()) {
+    return (
+      readCachedEntry<CategoryShowcaseItem[]>(
+        CATEGORIES_CACHE_KEY,
+        CATEGORIES_TTL_MS,
+        true
+      ) ?? []
+    );
+  }
+
   const path = 'categories';
   try {
     const q = query(
       collection(db, path),
       orderBy('sortOrder', 'asc'),
-      limit(50)
+      limit(30)
     );
     const snapshot = await getDocs(q);
-    return snapshot.docs.map((docSnap) => {
+    const list = snapshot.docs.map((docSnap) => {
       const data = docSnap.data();
       return {
         id: docSnap.id,
@@ -670,7 +758,19 @@ export async function fetchStoreCategories(): Promise<CategoryShowcaseItem[]> {
         sortOrder: Number(data.sortOrder ?? 0),
       };
     });
+    writeCachedEntry(CATEGORIES_CACHE_KEY, list);
+    return list;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      return (
+        readCachedEntry<CategoryShowcaseItem[]>(
+          CATEGORIES_CACHE_KEY,
+          CATEGORIES_TTL_MS,
+          true
+        ) ?? []
+      );
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -706,6 +806,7 @@ export async function seedDefaultCategoriesToStore(
       saved.push({ id, category, shortLabel, subtitle, imageUrl, sortOrder });
     });
     await batch.commit();
+    writeCachedEntry(CATEGORIES_CACHE_KEY, saved);
     return saved;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -750,6 +851,7 @@ export async function upsertCategoryInStore(
         updatedAt: serverTimestamp(),
       });
     }
+    invalidateCachedEntry(CATEGORIES_CACHE_KEY);
     return { id, category, shortLabel, subtitle, imageUrl, sortOrder };
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
@@ -761,6 +863,7 @@ export async function deleteCategoryFromStore(categoryId: string): Promise<void>
   const path = `categories/${safeId}`;
   try {
     await deleteDoc(doc(db, 'categories', safeId));
+    invalidateCachedEntry(CATEGORIES_CACHE_KEY);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -787,6 +890,7 @@ export async function renameCategoryInProductsInStore(
       });
     });
     await batch.commit();
+    invalidateCachedEntry(PRODUCTS_CACHE_KEY);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -794,13 +898,30 @@ export async function renameCategoryInProductsInStore(
 
 /* ======================== STORE SETTINGS FIRESTORE ======================== */
 
-export async function fetchStoreSettings(): Promise<StoreSettings | null> {
+export async function fetchStoreSettings(
+  forceRefresh = false
+): Promise<StoreSettings | null> {
+  if (!forceRefresh) {
+    const fresh = readCachedEntry<StoreSettings>(
+      SETTINGS_CACHE_KEY,
+      SETTINGS_TTL_MS
+    );
+    if (fresh) return fresh;
+  }
+  if (isQuotaCooldownActive()) {
+    return readCachedEntry<StoreSettings>(
+      SETTINGS_CACHE_KEY,
+      SETTINGS_TTL_MS,
+      true
+    );
+  }
+
   const path = 'storeConfig/settings';
   try {
     const snap = await getDoc(doc(db, 'storeConfig', 'settings'));
     if (!snap.exists()) return null;
     const data = snap.data();
-    return {
+    const resolved: StoreSettings = {
       brandName: String(data.brandName ?? DEFAULT_STORE_SETTINGS.brandName),
       tagline: String(data.tagline ?? DEFAULT_STORE_SETTINGS.tagline),
       address: String(data.address ?? DEFAULT_STORE_SETTINGS.address),
@@ -846,7 +967,17 @@ export async function fetchStoreSettings(): Promise<StoreSettings | null> {
             }))
           : DEFAULT_STORE_SETTINGS.deliveryLocations,
     };
+    writeCachedEntry(SETTINGS_CACHE_KEY, resolved);
+    return resolved;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      return readCachedEntry<StoreSettings>(
+        SETTINGS_CACHE_KEY,
+        SETTINGS_TTL_MS,
+        true
+      );
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -909,6 +1040,7 @@ export async function saveStoreSettingsToStore(
       ...normalized,
       updatedAt: serverTimestamp(),
     });
+    writeCachedEntry(SETTINGS_CACHE_KEY, normalized);
     return normalized;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -1070,39 +1202,95 @@ function mapOrderDoc(id: string, data: Record<string, unknown>): Order {
   };
 }
 
-export async function fetchAllOrders(): Promise<Order[]> {
+export async function fetchAllOrders(forceRefresh = false): Promise<Order[]> {
+  if (!forceRefresh) {
+    const fresh = readCachedEntry<Order[]>(ADMIN_ORDERS_CACHE_KEY, ORDERS_TTL_MS);
+    if (fresh) {
+      return fresh.map((o) => ({
+        ...o,
+        createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
+      }));
+    }
+  }
+  if (isQuotaCooldownActive()) {
+    const stale =
+      readCachedEntry<Order[]>(ADMIN_ORDERS_CACHE_KEY, ORDERS_TTL_MS, true) ?? [];
+    return stale.map((o) => ({
+      ...o,
+      createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
+    }));
+  }
+
   const path = 'orders';
   try {
     const q = query(
       collection(db, path),
       orderBy('createdAt', 'desc'),
-      limit(100)
+      limit(40)
     );
     const snapshot = await getDocs(q);
-    return snapshot.docs.map((docSnap) =>
+    const list = snapshot.docs.map((docSnap) =>
       mapOrderDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
     );
+    writeCachedEntry(ADMIN_ORDERS_CACHE_KEY, list);
+    return list;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      const stale =
+        readCachedEntry<Order[]>(ADMIN_ORDERS_CACHE_KEY, ORDERS_TTL_MS, true) ?? [];
+      return stale.map((o) => ({
+        ...o,
+        createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
+      }));
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export async function fetchUserOrders(uid: string): Promise<Order[]> {
+  const cacheKey = `git_varieties_cache_user_orders_${uid}`;
+  const fresh = readCachedEntry<Order[]>(cacheKey, ORDERS_TTL_MS);
+  if (fresh) {
+    return fresh.map((o) => ({
+      ...o,
+      createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
+    }));
+  }
+  if (isQuotaCooldownActive()) {
+    const stale = readCachedEntry<Order[]>(cacheKey, ORDERS_TTL_MS, true) ?? [];
+    return stale.map((o) => ({
+      ...o,
+      createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
+    }));
+  }
+
   const path = 'orders';
   try {
     const q = query(
       collection(db, path),
       where('customerId', '==', uid),
-      limit(50)
+      limit(30)
     );
     const snapshot = await getDocs(q);
-    const results = snapshot.docs.map((docSnap) =>
-      mapOrderDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
-    );
-    return results.sort(
-      (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
-    );
+    const results = snapshot.docs
+      .map((docSnap) =>
+        mapOrderDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+      )
+      .sort(
+        (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
+      );
+    writeCachedEntry(cacheKey, results);
+    return results;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      const stale = readCachedEntry<Order[]>(cacheKey, ORDERS_TTL_MS, true) ?? [];
+      return stale.map((o) => ({
+        ...o,
+        createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
+      }));
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -1115,25 +1303,21 @@ export async function updateOrderStatusInStore(
   const path = `orders/${safeId}`;
   const orderRef = doc(db, 'orders', safeId);
 
-  let existsInCloud = false;
-  try {
-    const snap = await getDoc(orderRef);
-    existsInCloud = snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
-
-  if (!existsInCloud) {
-    return;
-  }
-
   try {
     await updateDoc(orderRef, {
       status,
       adminSeen: true,
       updatedAt: serverTimestamp(),
     });
+    invalidateCachedEntry(ADMIN_ORDERS_CACHE_KEY);
   } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
+    if (code === 'not-found') {
+      return;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -1143,37 +1327,46 @@ export async function markOrderSeenInStore(orderId: string): Promise<void> {
   const path = `orders/${safeId}`;
   const orderRef = doc(db, 'orders', safeId);
 
-  let existsInCloud = false;
-  try {
-    const snap = await getDoc(orderRef);
-    existsInCloud = snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
-
-  if (!existsInCloud) {
-    return;
-  }
-
   try {
     await updateDoc(orderRef, {
       adminSeen: true,
       updatedAt: serverTimestamp(),
     });
+    invalidateCachedEntry(ADMIN_ORDERS_CACHE_KEY);
   } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
+    if (code === 'not-found') {
+      return;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
 export function subscribeToAdminOrders(
   onOrders: (orders: Order[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  maxDocs = 40
 ): () => void {
+  if (isQuotaCooldownActive()) {
+    const stale =
+      readCachedEntry<Order[]>(ADMIN_ORDERS_CACHE_KEY, ORDERS_TTL_MS, true) ?? [];
+    onOrders(
+      stale.map((o) => ({
+        ...o,
+        createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
+      }))
+    );
+    return () => undefined;
+  }
+
   const path = 'orders';
   const q = query(
     collection(db, path),
     orderBy('createdAt', 'desc'),
-    limit(100)
+    limit(maxDocs)
   );
   return onSnapshot(
     q,
@@ -1181,9 +1374,24 @@ export function subscribeToAdminOrders(
       const mapped = snapshot.docs.map((docSnap) =>
         mapOrderDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
       );
+      if (maxDocs >= 30) {
+        writeCachedEntry(ADMIN_ORDERS_CACHE_KEY, mapped);
+      }
       onOrders(mapped);
     },
     (error) => {
+      if (isFirestoreQuotaError(error)) {
+        markQuotaCooldown();
+        const stale =
+          readCachedEntry<Order[]>(ADMIN_ORDERS_CACHE_KEY, ORDERS_TTL_MS, true) ?? [];
+        onOrders(
+          stale.map((o) => ({
+            ...o,
+            createdAt: o.createdAt ? new Date(o.createdAt) : undefined,
+          }))
+        );
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, path);
       } catch (wrapped) {
@@ -1193,12 +1401,39 @@ export function subscribeToAdminOrders(
   );
 }
 
-export async function fetchAllCustomersFromStore(): Promise<UserProfile[]> {
+export async function fetchAllCustomersFromStore(
+  forceRefresh = false
+): Promise<UserProfile[]> {
+  if (!forceRefresh) {
+    const fresh = readCachedEntry<UserProfile[]>(
+      CUSTOMERS_CACHE_KEY,
+      CUSTOMERS_TTL_MS
+    );
+    if (fresh) {
+      return fresh.map((u) => ({
+        ...u,
+        createdAt: u.createdAt ? new Date(u.createdAt) : undefined,
+      }));
+    }
+  }
+  if (isQuotaCooldownActive()) {
+    const stale =
+      readCachedEntry<UserProfile[]>(
+        CUSTOMERS_CACHE_KEY,
+        CUSTOMERS_TTL_MS,
+        true
+      ) ?? [];
+    return stale.map((u) => ({
+      ...u,
+      createdAt: u.createdAt ? new Date(u.createdAt) : undefined,
+    }));
+  }
+
   const path = 'users';
   try {
-    const q = query(collection(db, path), limit(200));
+    const q = query(collection(db, path), limit(100));
     const snapshot = await getDocs(q);
-    return snapshot.docs.map((docSnap) => {
+    const list = snapshot.docs.map((docSnap) => {
       const data = docSnap.data();
       const ts = data.createdAt as Timestamp | undefined;
       return {
@@ -1209,23 +1444,54 @@ export async function fetchAllCustomersFromStore(): Promise<UserProfile[]> {
         createdAt: ts && typeof ts.toDate === 'function' ? ts.toDate() : undefined,
       };
     });
+    writeCachedEntry(CUSTOMERS_CACHE_KEY, list);
+    return list;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      const stale =
+        readCachedEntry<UserProfile[]>(
+          CUSTOMERS_CACHE_KEY,
+          CUSTOMERS_TTL_MS,
+          true
+        ) ?? [];
+      return stale.map((u) => ({
+        ...u,
+        createdAt: u.createdAt ? new Date(u.createdAt) : undefined,
+      }));
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
 export async function fetchUserProfile(user: User): Promise<UserProfile> {
+  const cacheKey = `git_varieties_cache_profile_${user.uid}`;
+  const fresh = readCachedEntry<UserProfile>(cacheKey, PROFILE_TTL_MS);
+  if (fresh) return fresh;
+  if (isQuotaCooldownActive()) {
+    return (
+      readCachedEntry<UserProfile>(cacheKey, PROFILE_TTL_MS, true) ?? {
+        uid: user.uid,
+        name: user.displayName || 'Valued Customer',
+        phone: '',
+        email: user.email || '',
+      }
+    );
+  }
+
   const path = `users/${user.uid}`;
   try {
     const snap = await getDoc(doc(db, 'users', user.uid));
     if (snap.exists()) {
       const data = snap.data();
-      return {
+      const profile: UserProfile = {
         uid: user.uid,
         name: String(data.name ?? user.displayName ?? 'Valued Customer'),
         phone: String(data.phone ?? ''),
         email: String(data.email ?? user.email ?? ''),
       };
+      writeCachedEntry(cacheKey, profile);
+      return profile;
     }
     return {
       uid: user.uid,
@@ -1234,6 +1500,17 @@ export async function fetchUserProfile(user: User): Promise<UserProfile> {
       email: user.email || '',
     };
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      return (
+        readCachedEntry<UserProfile>(cacheKey, PROFILE_TTL_MS, true) ?? {
+          uid: user.uid,
+          name: user.displayName || 'Valued Customer',
+          phone: '',
+          email: user.email || '',
+        }
+      );
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -1266,23 +1543,33 @@ export async function saveUserProfile(profile: UserProfile): Promise<UserProfile
         updatedAt: serverTimestamp(),
       });
     }
-    return {
+    const saved: UserProfile = {
       uid: profile.uid,
       name: cleanName,
       phone: cleanPhone,
       email: cleanEmail,
     };
+    writeCachedEntry(`git_varieties_cache_profile_${profile.uid}`, saved);
+    invalidateCachedEntry(CUSTOMERS_CACHE_KEY);
+    return saved;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function fetchSavedItems(uid: string): Promise<SavedItem[]> {
+  const cacheKey = `git_varieties_cache_saved_${uid}`;
+  const fresh = readCachedEntry<SavedItem[]>(cacheKey, SAVED_TTL_MS);
+  if (fresh) return fresh;
+  if (isQuotaCooldownActive()) {
+    return readCachedEntry<SavedItem[]>(cacheKey, SAVED_TTL_MS, true) ?? [];
+  }
+
   const path = `users/${uid}/savedItems`;
   try {
     const q = query(collection(db, path), limit(50));
     const snapshot = await getDocs(q);
-    return snapshot.docs.map((docSnap) => {
+    const list = snapshot.docs.map((docSnap) => {
       const data = docSnap.data();
       return {
         productId: String(data.productId ?? docSnap.id),
@@ -1292,7 +1579,13 @@ export async function fetchSavedItems(uid: string): Promise<SavedItem[]> {
         imageUrl: String(data.imageUrl ?? ''),
       };
     });
+    writeCachedEntry(cacheKey, list);
+    return list;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markQuotaCooldown();
+      return readCachedEntry<SavedItem[]>(cacheKey, SAVED_TTL_MS, true) ?? [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -1313,13 +1606,22 @@ export async function saveProductToWishlist(
   };
   try {
     await setDoc(doc(db, 'users', uid, 'savedItems', safeId), payload);
-    return {
+    const item: SavedItem = {
       productId: payload.productId,
       name: payload.name,
       category: payload.category,
       priceNgn: payload.priceNgn,
       imageUrl: payload.imageUrl,
     };
+    const cacheKey = `git_varieties_cache_saved_${uid}`;
+    const existing = readCachedEntry<SavedItem[]>(cacheKey, SAVED_TTL_MS, true);
+    if (existing) {
+      writeCachedEntry(cacheKey, [
+        item,
+        ...existing.filter((s) => s.productId !== item.productId),
+      ]);
+    }
+    return item;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -1333,6 +1635,14 @@ export async function removeProductFromWishlist(
   const path = `users/${uid}/savedItems/${safeId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'savedItems', safeId));
+    const cacheKey = `git_varieties_cache_saved_${uid}`;
+    const existing = readCachedEntry<SavedItem[]>(cacheKey, SAVED_TTL_MS, true);
+    if (existing) {
+      writeCachedEntry(
+        cacheKey,
+        existing.filter((s) => s.productId !== safeId)
+      );
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

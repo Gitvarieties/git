@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { ShoppingBag, Sparkles, Star, X } from 'lucide-react';
+import { MessageCircle, Share2, ShoppingBag, Sparkles, Star, X } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
-import { type Product } from '../types';
+import { buildAskQuestionWhatsAppUrl } from '../lib/productShare';
+import { type Product, type StoreSettings } from '../types';
 
 interface ProductDetailModalProps {
   product: Product | null;
   defaultAuthorName?: string;
+  storeSettings?: StoreSettings;
   onClose: () => void;
   onAddToCart: (product: Product) => void;
+  onShareProduct?: (product: Product) => void;
   onSubmitReview: (
     product: Product,
     review: { author: string; rating: number; comment: string }
@@ -17,8 +20,10 @@ interface ProductDetailModalProps {
 export function ProductDetailModal({
   product,
   defaultAuthorName = '',
+  storeSettings,
   onClose,
   onAddToCart,
+  onShareProduct,
   onSubmitReview,
 }: ProductDetailModalProps) {
   const [imgError, setImgError] = useState(false);
@@ -255,6 +260,28 @@ export function ProductDetailModal({
                   {product.inStock ? 'Add to Cart' : 'Currently Out of Stock'}
                 </span>
               </button>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <a
+                  href={buildAskQuestionWhatsAppUrl(product, storeSettings)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-10 px-3 rounded-lg border border-[#D4C3E8] bg-[#FAF8FB] hover:border-[#5B21B6] hover:bg-[#F4EFF8] text-[#1E122B] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4 text-[#5B21B6] shrink-0" aria-hidden="true" />
+                  <span>Ask a question</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => onShareProduct?.(product)}
+                  aria-label={`Share ${product.name}`}
+                  className="h-10 px-3 rounded-lg border border-[#D4C3E8] bg-[#FAF8FB] hover:border-[#5B21B6] hover:bg-[#F4EFF8] text-[#5B21B6] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Share</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Heart, ShoppingBag, Sparkles, Star } from 'lucide-react';
+import { Check, Heart, Share2, ShoppingBag, Sparkles, Star } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
 import { type Product } from '../types';
 
@@ -7,6 +7,7 @@ interface ProductCardProps {
   product: Product;
   isSaved?: boolean;
   onToggleSave?: (product: Product) => void;
+  onShare?: (product: Product) => void;
   onAddToCart: (product: Product) => void;
   onSelectProduct: (product: Product) => void;
 }
@@ -15,6 +16,7 @@ export function ProductCard({
   product,
   isSaved = false,
   onToggleSave,
+  onShare,
   onAddToCart,
   onSelectProduct,
 }: ProductCardProps) {
@@ -56,17 +58,38 @@ export function ProductCard({
           )}
         </button>
 
-        {onToggleSave && (
-          <button
-            type="button"
-            onClick={() => onToggleSave(product)}
-            aria-label={isSaved ? `Remove ${product.name} from saved items` : `Save ${product.name}`}
-            className="absolute top-2.5 right-2.5 w-9 h-9 rounded-full bg-white/95 border border-[#E8DFF0] flex items-center justify-center text-[#5B21B6] shadow-xs hover:bg-[#F4EFF8] transition-colors cursor-pointer"
-          >
-            <Heart
-              className={`w-4 h-4 ${isSaved ? 'fill-[#5B21B6] text-[#5B21B6]' : 'text-[#57486B]'}`}
-            />
-          </button>
+        {(onShare || onToggleSave) && (
+          <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+            {onShare && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onShare(product);
+                }}
+                aria-label={`Share ${product.name}`}
+                title={`Share ${product.name}`}
+                className="w-9 h-9 rounded-full bg-white/95 border border-[#E8DFF0] flex items-center justify-center text-[#5B21B6] shadow-xs hover:bg-[#F4EFF8] transition-colors cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+            {onToggleSave && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSave(product);
+                }}
+                aria-label={isSaved ? `Remove ${product.name} from saved items` : `Save ${product.name}`}
+                className="w-9 h-9 rounded-full bg-white/95 border border-[#E8DFF0] flex items-center justify-center text-[#5B21B6] shadow-xs hover:bg-[#F4EFF8] transition-colors cursor-pointer"
+              >
+                <Heart
+                  className={`w-4 h-4 ${isSaved ? 'fill-[#5B21B6] text-[#5B21B6]' : 'text-[#57486B]'}`}
+                />
+              </button>
+            )}
+          </div>
         )}
       </div>
 

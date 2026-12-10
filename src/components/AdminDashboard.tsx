@@ -42,12 +42,17 @@ import {
 } from '../data/initialProducts';
 import {
   auth,
+  clearQuotaCooldown,
   createProductInStore,
   deleteCategoryFromStore,
   deleteProductFromStore,
   fetchAllCustomersFromStore,
   fetchAllOrders,
+  FIRESTORE_PRICING_URL,
+  FIRESTORE_QUOTA_EVENT,
+  FIRESTORE_QUOTA_UPGRADE_URL,
   generateSafeId,
+  isQuotaCooldownActive,
   markOrderSeenInStore,
   renameCategoryInProductsInStore,
   saveStoreSettingsToStore,
@@ -465,6 +470,21 @@ export function AdminDashboard({
 
   const hasCloudAdminAccess = hasFrontendAdminAccess && cloudVerified;
 
+  const [quotaNoticeActive, setQuotaNoticeActive] = useState<boolean>(() =>
+    isQuotaCooldownActive()
+  );
+
+  useEffect(() => {
+    const onQuotaEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ active?: boolean }>).detail;
+      setQuotaNoticeActive(detail?.active ?? isQuotaCooldownActive());
+    };
+    window.addEventListener(FIRESTORE_QUOTA_EVENT, onQuotaEvent);
+    return () => {
+      window.removeEventListener(FIRESTORE_QUOTA_EVENT, onQuotaEvent);
+    };
+  }, []);
+
   const mergeOrdersWithLocalAndSeen = (cloudOrders: Order[]): Order[] => {
     const localOrders = getAllLocalOrders();
     const statusOverrides = loadOrderStatusOverrides();
@@ -485,14 +505,19 @@ export function AdminDashboard({
     });
   };
 
-  const loadOrdersAndCustomers = async (verifiedOverride?: boolean) => {
+  const loadOrdersAndCustomers = async (
+    verifiedOverride?: boolean,
+    forceOrdersFetch = false
+  ) => {
     if (!hasFrontendAdminAccess) return;
     const canQueryCloud =
       typeof verifiedOverride === 'boolean'
         ? verifiedOverride
         : hasCloudAdminAccess;
 
-    setOrdersLoading(true);
+    if (forceOrdersFetch) {
+      setOrdersLoading(true);
+    }
     setCustomersLoading(true);
 
     try {
@@ -505,28 +530,31 @@ export function AdminDashboard({
         return;
       }
 
-      const [ordersRes, customersRes] = await Promise.allSettled([
-        fetchAllOrders(),
-        fetchAllCustomersFromStore(),
-      ]);
-
-      if (ordersRes.status === 'fulfilled') {
-        const merged = mergeOrdersWithLocalAndSeen(ordersRes.value);
-        setOrders(merged);
-        if (knownOrderIdsRef.current === null) {
-          knownOrderIdsRef.current = new Set(merged.map((o) => o.id));
+      if (forceOrdersFetch) {
+        const [ordersRes, customersRes] = await Promise.allSettled([
+          fetchAllOrders(true),
+          fetchAllCustomersFromStore(true),
+        ]);
+        if (ordersRes.status === 'fulfilled') {
+          const merged = mergeOrdersWithLocalAndSeen(ordersRes.value);
+          setOrders(merged);
+          if (knownOrderIdsRef.current === null) {
+            knownOrderIdsRef.current = new Set(merged.map((o) => o.id));
+          }
+        }
+        if (customersRes.status === 'fulfilled') {
+          setCloudCustomers(customersRes.value);
         }
       } else {
-        const localMerged = mergeOrdersWithLocalAndSeen([]);
-        setOrders(localMerged);
-        if (knownOrderIdsRef.current === null) {
-          knownOrderIdsRef.current = new Set(localMerged.map((o) => o.id));
-        }
+        // Real-time subscribeToAdminOrders already loads orders on mount; fetch only customers here to avoid double order reads
+        const customersRes = await fetchAllCustomersFromStore(false);
+        setCloudCustomers(customersRes);
       }
-
-      if (customersRes.status === 'fulfilled') {
-        setCloudCustomers(customersRes.value);
-      }
+      setQuotaNoticeActive(isQuotaCooldownActive());
+    } catch {
+      const localMerged = mergeOrdersWithLocalAndSeen([]);
+      setOrders(localMerged);
+      setQuotaNoticeActive(isQuotaCooldownActive());
     } finally {
       setOrdersLoading(false);
       setCustomersLoading(false);
@@ -535,7 +563,7 @@ export function AdminDashboard({
 
   useEffect(() => {
     if (hasFrontendAdminAccess) {
-      void loadOrdersAndCustomers();
+      void loadOrdersAndCustomers(undefined, false);
     }
   }, [hasFrontendAdminAccess, hasCloudAdminAccess, user?.uid]);
 
@@ -2144,8 +2172,10 @@ export function AdminDashboard({
               <button
                 type="button"
                 onClick={() => {
+                  clearQuotaCooldown();
+                  setQuotaNoticeActive(false);
                   void onRefreshAll();
-                  void loadOrdersAndCustomers();
+                  void loadOrdersAndCustomers(undefined, true);
                 }}
                 className="h-10 px-3.5 border border-[#D4C3E8] bg-white text-[#1E122B] text-xs sm:text-sm font-medium rounded-lg hover:bg-[#F4EFF8] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
@@ -2156,6 +2186,39 @@ export function AdminDashboard({
               </button>
             </div>
           </div>
+
+          {quotaNoticeActive && (
+            <div className="bg-[#FFFBEB] border border-[#F3DC96] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs sm:text-sm font-semibold text-[#7C560A] inline-flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>
+                    Firestore free-tier daily read limit reached — using cached local store data
+                  </span>
+                </p>
+                <p className="text-xs text-[#6B4E12]">
+                  The free daily quota resets tomorrow at midnight Pacific (see{' '}
+                  <a
+                    href={FIRESTORE_PRICING_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline font-medium"
+                  >
+                    Spark Enterprise quota limits
+                  </a>
+                  ). Your storefront continues running from cached &amp; local data until reset or plan upgrade.
+                </p>
+              </div>
+              <a
+                href={FIRESTORE_QUOTA_UPGRADE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-9 px-3.5 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold inline-flex items-center justify-center hover:bg-[#4C1D95] whitespace-nowrap shrink-0"
+              >
+                Upgrade Database Plan
+              </a>
+            </div>
+          )}
 
           {hasFrontendAdminAccess && !cloudVerified && (
             <div className="bg-[#FFFBEB] border border-[#F3DC96] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">

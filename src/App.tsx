@@ -22,6 +22,7 @@ import {
 import { MePage } from './components/MePage';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
+import { ShareProductModal } from './components/ShareProductModal';
 import { SignInPage } from './components/SignInPage';
 import { SignUpPage } from './components/SignUpPage';
 import { WelcomeModal } from './components/WelcomeModal';
@@ -30,6 +31,7 @@ import { formatNaira, INITIAL_PRODUCTS } from './data/initialProducts';
 import {
   addProductReviewInStore,
   auth,
+  clearQuotaCooldown,
   fetchCatalogProducts,
   fetchSavedItems,
   fetchStoreCategories,
@@ -57,6 +59,13 @@ import {
   SEEN_ORDERS_UPDATED_EVENT,
   triggerBrowserOrderNotification,
 } from './lib/orderNotifications';
+import {
+  findProductBySlug,
+  getAbsoluteProductImageUrl,
+  getProductShareUrl,
+  getProductSlug,
+  triggerProductShare,
+} from './lib/productShare';
 import {
   loadBannersConfig,
   loadBlogPosts,
@@ -116,52 +125,59 @@ interface ParsedRoute {
   page: ActivePage;
   blogSlug: string | null;
   categorySlug: string | null;
+  productSlug: string | null;
   section: 'home' | 'shop';
 }
 
 function parseRouteFromPathname(): ParsedRoute {
   if (typeof window === 'undefined') {
-    return { page: 'home', blogSlug: null, categorySlug: null, section: 'home' };
+    return {
+      page: 'home',
+      blogSlug: null,
+      categorySlug: null,
+      productSlug: null,
+      section: 'home',
+    };
   }
   const raw = window.location.pathname.replace(/\/+$/, '') || '/';
   const lower = raw.toLowerCase();
 
   if (lower === '/admin' || lower.startsWith('/admin/')) {
-    return { page: 'admin', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'admin', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/signin' || lower.startsWith('/signin/')) {
-    return { page: 'signin', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'signin', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/signup' || lower.startsWith('/signup/')) {
-    return { page: 'signup', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'signup', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/contact') {
-    return { page: 'contact', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'contact', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/me') {
-    return { page: 'me', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'me', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/about') {
-    return { page: 'about', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'about', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/privacy-policy') {
-    return { page: 'privacy', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'privacy', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/cookie-policy') {
-    return { page: 'cookies', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'cookies', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/terms') {
-    return { page: 'terms', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'terms', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/shipping-and-returns') {
-    return { page: 'shipping', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'shipping', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower === '/blog') {
-    return { page: 'blog', blogSlug: null, categorySlug: null, section: 'home' };
+    return { page: 'blog', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower.startsWith('/blog/')) {
     const slug = decodeURIComponent(raw.slice('/blog/'.length)).trim();
-    return { page: 'blog', blogSlug: slug || null, categorySlug: null, section: 'home' };
+    return { page: 'blog', blogSlug: slug || null, categorySlug: null, productSlug: null, section: 'home' };
   }
   if (lower.startsWith('/category/')) {
     const slug = decodeURIComponent(raw.slice('/category/'.length)).trim();
@@ -169,13 +185,24 @@ function parseRouteFromPathname(): ParsedRoute {
       page: 'home',
       blogSlug: null,
       categorySlug: slug || null,
+      productSlug: null,
+      section: 'shop',
+    };
+  }
+  if (lower.startsWith('/product/')) {
+    const slug = decodeURIComponent(raw.slice('/product/'.length)).trim();
+    return {
+      page: 'home',
+      blogSlug: null,
+      categorySlug: null,
+      productSlug: slug || null,
       section: 'shop',
     };
   }
   if (lower === '/shop') {
-    return { page: 'home', blogSlug: null, categorySlug: null, section: 'shop' };
+    return { page: 'home', blogSlug: null, categorySlug: null, productSlug: null, section: 'shop' };
   }
-  return { page: 'home', blogSlug: null, categorySlug: null, section: 'home' };
+  return { page: 'home', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
 }
 
 function getPathForRoute(
@@ -306,6 +333,12 @@ function StorefrontApp() {
   });
 
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [pendingProductSlug, setPendingProductSlug] = useState<string | null>(
+    initialRoute.productSlug
+  );
+  const [shareModalProduct, setShareModalProduct] = useState<Product | null>(
+    null
+  );
   const [adminNewOrdersCount, setAdminNewOrdersCount] = useState<number>(0);
   const [floatingAdminOrderAlert, setFloatingAdminOrderAlert] =
     useState<Order | null>(null);
@@ -391,9 +424,13 @@ function StorefrontApp() {
 
     let unsubscribeCloud: (() => void) | undefined;
     if (user?.emailVerified && activePage !== 'admin') {
-      unsubscribeCloud = subscribeToAdminOrders((cloudOrders) => {
-        computeMergedAndNotify(cloudOrders, true);
-      });
+      unsubscribeCloud = subscribeToAdminOrders(
+        (cloudOrders) => {
+          computeMergedAndNotify(cloudOrders, true);
+        },
+        undefined,
+        15
+      );
     }
 
     return () => {
@@ -404,18 +441,22 @@ function StorefrontApp() {
     };
   }, [isAdmin, user?.emailVerified, activePage]);
 
-  const refreshStoreData = async () => {
+  const refreshStoreData = async (forceRefresh = false) => {
     setCatalogLoading(true);
     try {
       const [productsRes, catsRes, settingsRes] = await Promise.allSettled([
-        fetchCatalogProducts(),
-        fetchStoreCategories(),
-        fetchStoreSettings(),
+        fetchCatalogProducts(forceRefresh),
+        fetchStoreCategories(forceRefresh),
+        fetchStoreSettings(forceRefresh),
       ]);
-      if (productsRes.status === 'fulfilled') {
+      if (productsRes.status === 'fulfilled' && productsRes.value.length > 0) {
+        setFirestoreProducts(productsRes.value);
+      } else if (productsRes.status === 'fulfilled' && forceRefresh) {
         setFirestoreProducts(productsRes.value);
       }
-      if (catsRes.status === 'fulfilled') {
+      if (catsRes.status === 'fulfilled' && catsRes.value.length > 0) {
+        setFirestoreCategories(catsRes.value);
+      } else if (catsRes.status === 'fulfilled' && forceRefresh) {
         setFirestoreCategories(catsRes.value);
       }
       if (settingsRes.status === 'fulfilled' && settingsRes.value) {
@@ -452,6 +493,12 @@ function StorefrontApp() {
       setActivePage(next.page);
       setActiveBlogSlug(next.blogSlug);
       setActiveHomeSection(next.section);
+      if (next.productSlug) {
+        setPendingProductSlug(next.productSlug);
+      } else {
+        setPendingProductSlug(null);
+        setSelectedProductId(null);
+      }
       if (next.categorySlug) {
         const matched = findCategoryBySlug(next.categorySlug);
         setSelectedCategory(matched ?? 'All');
@@ -569,9 +616,16 @@ function StorefrontApp() {
     void (async () => {
       try {
         const remoteSaved = await fetchSavedItems(user.uid);
-        if (!cancelled) setSavedItems(remoteSaved);
+        if (!cancelled && remoteSaved.length > 0) {
+          setSavedItems(remoteSaved);
+          try {
+            localStorage.setItem('git_varieties_saved', JSON.stringify(remoteSaved));
+          } catch {
+            // Ignore storage errors
+          }
+        }
       } catch {
-        // Keep current saved items on transient read error
+        // Keep current saved items on transient read or quota error
       }
     })();
     return () => {
@@ -625,6 +679,67 @@ function StorefrontApp() {
         : null,
     [rawProducts, selectedProductId]
   );
+
+  useEffect(() => {
+    if (!pendingProductSlug) return;
+    const matched = findProductBySlug(pendingProductSlug, rawProducts);
+    if (matched) {
+      setSelectedProductId(matched.id);
+      setPendingProductSlug(null);
+    } else if (!catalogLoading) {
+      setPendingProductSlug(null);
+    }
+  }, [pendingProductSlug, rawProducts, catalogLoading]);
+
+  // Sync browser document.title & OpenGraph meta tags when a shared/selected product is open
+  useEffect(() => {
+    const upsertMeta = (
+      attrName: 'property' | 'name',
+      attrValue: string,
+      content: string
+    ) => {
+      if (typeof document === 'undefined' || !content) return;
+      let el = document.querySelector<HTMLMetaElement>(
+        `meta[${attrName}="${attrValue}"]`
+      );
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attrName, attrValue);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    const brand = storeSettings.brandName || STORE_CONTACT.brandName;
+    if (activePage === 'home' && selectedProduct) {
+      const priceLabel = formatNaira(selectedProduct.priceNgn);
+      document.title = `${selectedProduct.name} (${priceLabel}) | ${brand}`;
+      upsertMeta('property', 'og:title', `${selectedProduct.name} — ${priceLabel}`);
+      upsertMeta(
+        'property',
+        'og:description',
+        `Check this out from ${brand}. ${selectedProduct.description.slice(0, 150)}`
+      );
+      upsertMeta(
+        'property',
+        'og:image',
+        getAbsoluteProductImageUrl(selectedProduct.imageUrl)
+      );
+      upsertMeta('property', 'og:url', getProductShareUrl(selectedProduct));
+    } else {
+      upsertMeta('property', 'og:title', brand);
+      upsertMeta(
+        'property',
+        'og:description',
+        `${brand} in Lagos, Nigeria — ${storeSettings.tagline || STORE_CONTACT.tagline}.`
+      );
+    }
+  }, [
+    activePage,
+    selectedProduct,
+    storeSettings.brandName,
+    storeSettings.tagline,
+  ]);
 
   const isViewingFashion =
     selectedCategory !== 'All' && isFashionCategoryName(selectedCategory);
@@ -951,6 +1066,35 @@ function StorefrontApp() {
     }
   };
 
+  const handleOpenProduct = (product: Product) => {
+    setSelectedProductId(product.id);
+    const nextPath = `/product/${encodeURIComponent(getProductSlug(product))}`;
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+  };
+
+  const handleCloseProduct = () => {
+    setSelectedProductId(null);
+    setPendingProductSlug(null);
+    if (window.location.pathname.toLowerCase().startsWith('/product/')) {
+      const returnPath =
+        selectedCategory !== 'All'
+          ? `/category/${encodeURIComponent(getCategorySlug(selectedCategory))}`
+          : activeHomeSection === 'shop'
+          ? '/shop'
+          : '/';
+      window.history.pushState({}, '', returnPath);
+    }
+  };
+
+  const handleShareProduct = async (product: Product) => {
+    const result = await triggerProductShare(product);
+    if (result.status === 'open-fallback') {
+      setShareModalProduct(product);
+    }
+  };
+
   const handleAdminLogout = async () => {
     signOutLocalAccount();
     setIsGuest(false);
@@ -1048,7 +1192,10 @@ function StorefrontApp() {
             onBannersChanged={setBannersConfig}
             onBlogPostsChanged={setBlogPosts}
             onPagesContentChanged={setPagesContent}
-            onRefreshAll={refreshStoreData}
+            onRefreshAll={() => {
+              clearQuotaCooldown();
+              return refreshStoreData(true);
+            }}
             onLogout={handleAdminLogout}
             onBackToStore={() => handleNavigate('home')}
             initialFocusOrderId={focusAdminOrderId}
@@ -1488,8 +1635,9 @@ function StorefrontApp() {
                         product={product}
                         isSaved={savedIds.has(product.id)}
                         onToggleSave={(p) => void handleToggleSaveProduct(p)}
+                        onShare={(p) => void handleShareProduct(p)}
                         onAddToCart={handleAddToCart}
-                        onSelectProduct={(p) => setSelectedProductId(p.id)}
+                        onSelectProduct={handleOpenProduct}
                       />
                     ))}
                   </div>
@@ -1509,8 +1657,9 @@ function StorefrontApp() {
                           product={product}
                           isSaved={savedIds.has(product.id)}
                           onToggleSave={(p) => void handleToggleSaveProduct(p)}
+                          onShare={(p) => void handleShareProduct(p)}
                           onAddToCart={handleAddToCart}
-                          onSelectProduct={(p) => setSelectedProductId(p.id)}
+                          onSelectProduct={handleOpenProduct}
                         />
                       ))}
                     </div>
@@ -1575,9 +1724,16 @@ function StorefrontApp() {
       <ProductDetailModal
         product={selectedProduct}
         defaultAuthorName={user?.displayName || ''}
-        onClose={() => setSelectedProductId(null)}
+        storeSettings={storeSettings}
+        onClose={handleCloseProduct}
         onAddToCart={handleAddToCart}
+        onShareProduct={(p) => void handleShareProduct(p)}
         onSubmitReview={handleSubmitProductReview}
+      />
+
+      <ShareProductModal
+        product={shareModalProduct}
+        onClose={() => setShareModalProduct(null)}
       />
 
       <CartDrawer
