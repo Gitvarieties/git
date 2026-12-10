@@ -26,7 +26,7 @@ import { SignInPage } from './components/SignInPage';
 import { SignUpPage } from './components/SignUpPage';
 import { WelcomeModal } from './components/WelcomeModal';
 import { type BlogPost } from './data/blogPosts';
-import { formatNaira, INITIAL_PRODUCTS } from './data/initialProducts';
+import { formatNaira, isFakeStarterProduct } from './data/initialProducts';
 import {
   addProductReviewInStore,
   fetchCatalogProducts,
@@ -36,11 +36,14 @@ import {
   generateSafeId,
   getCachedCatalogProductsImmediate,
   getCurrentStoreUser,
+  isVerifiedAdmin,
   onAuthStateChange,
+  PASSWORD_RECOVERY_EVENT,
   removeProductFromWishlist,
   saveProductToWishlist,
   signOutAdmin,
   subscribeToAdminOrders,
+  updateSupabasePassword,
   type StoreUser,
 } from './lib/storeService';
 import {
@@ -94,8 +97,6 @@ import {
   type SavedItem,
   type StoreSettings,
 } from './types';
-
-const ADMIN_EMAIL = 'gitvarieties@gmail.com';
 
 const LOCAL_REVIEWS_KEY = 'git_varieties_product_reviews';
 const WELCOME_SEEN_KEY = 'git_varieties_welcome_seen';
@@ -289,6 +290,12 @@ function StorefrontApp() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [accessDeniedMsg, setAccessDeniedMsg] = useState<string | null>(null);
   const [isGuest, setIsGuest] = useState(false);
+  const [recoveryModalOpen, setRecoveryModalOpen] = useState(false);
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [recoveryConfirm, setRecoveryConfirm] = useState('');
+  const [recoverySaving, setRecoverySaving] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoverySuccess, setRecoverySuccess] = useState<string | null>(null);
 
   const [cloudProducts, setCloudProducts] = useState<Product[]>(() =>
     getCachedCatalogProductsImmediate()
@@ -474,19 +481,25 @@ function StorefrontApp() {
 
     const unsubscribe = onAuthStateChange((storeUser) => {
       setUser(storeUser);
-      if (
-        storeUser?.email &&
-        storeUser.email.toLowerCase().trim() === ADMIN_EMAIL
-      ) {
-        setIsAdmin(true);
-      } else {
-        setIsAdmin(false);
-      }
+      const adminAccess = isVerifiedAdmin(storeUser);
+      setIsAdmin(adminAccess);
       setAuthReady(true);
       if (storeUser) {
         setIsGuest(false);
+        if (adminAccess) {
+          setAccessDeniedMsg(null);
+        }
       }
     });
+
+    const handlePasswordRecovery = () => {
+      setRecoveryError(null);
+      setRecoverySuccess(null);
+      setRecoveryPassword('');
+      setRecoveryConfirm('');
+      setRecoveryModalOpen(true);
+    };
+    window.addEventListener(PASSWORD_RECOVERY_EVENT, handlePasswordRecovery);
 
     const handlePopState = () => {
       const next = parseRouteFromPathname();
@@ -524,6 +537,10 @@ function StorefrontApp() {
 
     return () => {
       unsubscribe();
+      window.removeEventListener(
+        PASSWORD_RECOVERY_EVENT,
+        handlePasswordRecovery
+      );
       window.removeEventListener('popstate', handlePopState);
     };
   }, [initialRoute.page, initialRoute.section]);
@@ -575,24 +592,17 @@ function StorefrontApp() {
     storeSettings.tagline,
   ]);
 
-  // Redirect logged-in users away from /signin or /signup to Home,
-  // logged-out non-guest users accessing /me directly to /signin,
-  // and non-admin users accessing /admin to Home with "Access denied".
+  // Redirect already logged-in users away from /signin or /signup,
+  // and logged-out non-guest users accessing /me directly to /signin.
+  // /admin renders Admin Login when signed out and Admin Dashboard when signed in as admin.
   useEffect(() => {
     if (!authReady) return;
-    if (activePage === 'admin' && !isAdmin) {
-      setAccessDeniedMsg('Access denied');
-      window.history.replaceState({}, '', '/');
-      setActivePage('home');
-      setActiveHomeSection('home');
-      setActiveBottomTab('home');
-      return;
-    }
     if (user && (activePage === 'signin' || activePage === 'signup')) {
-      window.history.replaceState({}, '', '/');
-      setActivePage('home');
+      const adminUser = isVerifiedAdmin(user);
+      window.history.replaceState({}, '', adminUser ? '/admin' : '/');
+      setActivePage(adminUser ? 'admin' : 'home');
       setActiveHomeSection('home');
-      setActiveBottomTab('home');
+      setActiveBottomTab(adminUser ? 'me' : 'home');
     } else if (!user && !isGuest && activePage === 'me') {
       window.history.replaceState({}, '', '/signin');
       setActivePage('signin');
@@ -650,16 +660,15 @@ function StorefrontApp() {
     }
   }, [cartItems]);
 
-  const usingStarterCatalog =
-    cloudProducts.length === 0 &&
-    (!localProductsOverride || localProductsOverride.length === 0);
+  const usingStarterCatalog = false;
 
-  const baseProducts =
+  const baseProducts = (
     cloudProducts.length > 0
       ? cloudProducts
       : localProductsOverride && localProductsOverride.length > 0
       ? localProductsOverride
-      : INITIAL_PRODUCTS;
+      : []
+  ).filter((item) => !isFakeStarterProduct(item));
 
   const rawProducts: Product[] = useMemo(() => {
     return baseProducts.map((item) => {
@@ -972,13 +981,10 @@ function StorefrontApp() {
 
   const handleNavigate = (page: ActivePage, sectionId?: string) => {
     let targetPage: ActivePage = page;
-    if (page === 'admin' && !isAdmin) {
-      setAccessDeniedMsg('Access denied');
-      targetPage = 'home';
-    } else if (page === 'me' && !user && !isGuest) {
+    if (page === 'me' && !user && !isGuest) {
       targetPage = 'signin';
     } else if ((page === 'signin' || page === 'signup') && user) {
-      targetPage = 'home';
+      targetPage = isVerifiedAdmin(user) ? 'admin' : 'home';
     }
 
     if (targetPage === 'blog') {
@@ -1190,6 +1196,12 @@ function StorefrontApp() {
             onPagesContentChanged={setPagesContent}
             onRefreshAll={() => refreshStoreData(true)}
             onLogout={handleAdminLogout}
+            onAdminAuthenticated={(signedInUser) => {
+              setUser(signedInUser);
+              setIsGuest(false);
+              setIsAdmin(isVerifiedAdmin(signedInUser));
+              setAccessDeniedMsg(null);
+            }}
             onBackToStore={() => handleNavigate('home')}
             initialFocusOrderId={focusAdminOrderId}
             onClearFocusOrder={() => setFocusAdminOrderId(null)}
@@ -1200,12 +1212,14 @@ function StorefrontApp() {
             onNavigateToSignUp={() => handleNavigate('signup')}
             onAuthSuccess={() => {
               setIsGuest(false);
-              const currentEmail =
-                getCurrentStoreUser()?.email?.toLowerCase().trim() || '';
-              setIsAdmin(currentEmail === ADMIN_EMAIL);
-              window.history.pushState({}, '', '/');
-              setActivePage('home');
-              setActiveBottomTab('home');
+              const currentUser = getCurrentStoreUser();
+              const adminUser = isVerifiedAdmin(currentUser);
+              if (currentUser) setUser(currentUser);
+              setIsAdmin(adminUser);
+              setAccessDeniedMsg(null);
+              window.history.pushState({}, '', adminUser ? '/admin' : '/');
+              setActivePage(adminUser ? 'admin' : 'home');
+              setActiveBottomTab(adminUser ? 'me' : 'home');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onContinueAsGuest={() => {
@@ -1221,12 +1235,14 @@ function StorefrontApp() {
             onNavigateToSignIn={() => handleNavigate('signin')}
             onAuthSuccess={() => {
               setIsGuest(false);
-              const currentEmail =
-                getCurrentStoreUser()?.email?.toLowerCase().trim() || '';
-              setIsAdmin(currentEmail === ADMIN_EMAIL);
-              window.history.pushState({}, '', '/');
-              setActivePage('home');
-              setActiveBottomTab('home');
+              const currentUser = getCurrentStoreUser();
+              const adminUser = isVerifiedAdmin(currentUser);
+              if (currentUser) setUser(currentUser);
+              setIsAdmin(adminUser);
+              setAccessDeniedMsg(null);
+              window.history.pushState({}, '', adminUser ? '/admin' : '/');
+              setActivePage(adminUser ? 'admin' : 'home');
+              setActiveBottomTab(adminUser ? 'me' : 'home');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onContinueAsGuest={() => {
@@ -1601,13 +1617,16 @@ function StorefrontApp() {
               ) : filteredProducts.length === 0 ? (
                 <div className="bg-white border border-[#E8DFF0] rounded-xl p-12 text-center">
                   <h3 className="font-display text-xl font-semibold text-[#1E122B] mb-2">
-                    {selectedCategory !== 'All' && searchQuery.trim() === ''
+                    {(selectedCategory !== 'All' || rawProducts.length === 0) &&
+                    searchQuery.trim() === ''
                       ? 'No products yet'
                       : 'No matching products found'}
                   </h3>
                   <p className="text-sm text-[#57486B] mb-5">
                     {selectedCategory !== 'All' && searchQuery.trim() === ''
                       ? `No products yet in ${selectedCategory}. Check back soon or explore our other ${storeSettings.brandName} categories.`
+                      : rawProducts.length === 0
+                      ? `No products yet. Sign in to Admin to add your real ${storeSettings.brandName} products.`
                       : `Try another keyword or reset your category filter to view all ${storeSettings.brandName} items.`}
                   </p>
                   <button
@@ -1800,6 +1819,132 @@ function StorefrontApp() {
             >
               Dismiss
             </button>
+          </div>
+        </div>
+      )}
+      {recoveryModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#1E122B]/65 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="recovery-modal-title"
+        >
+          <div className="w-full max-w-md bg-white border border-[#E8DFF0] rounded-2xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2
+                id="recovery-modal-title"
+                className="font-display text-xl font-semibold text-[#1E122B]"
+              >
+                Set New Password
+              </h2>
+              <button
+                type="button"
+                onClick={() => setRecoveryModalOpen(false)}
+                className="p-1.5 rounded-lg text-[#57486B] hover:bg-[#F4EFF8] cursor-pointer"
+                aria-label="Close password reset dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#57486B]">
+              Enter your new password below to finish resetting your Supabase Auth account.
+            </p>
+
+            {recoveryError && (
+              <div
+                role="alert"
+                className="p-3 rounded-lg bg-[#FDF2F4] border border-[#F5C2C7] text-xs text-[#842029]"
+              >
+                {recoveryError}
+              </div>
+            )}
+
+            {recoverySuccess && (
+              <div
+                role="status"
+                className="p-3 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-xs text-[#065F46]"
+              >
+                {recoverySuccess}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setRecoveryError(null);
+                setRecoverySuccess(null);
+                if (recoveryPassword.length < 6) {
+                  setRecoveryError('Password must be at least 6 characters.');
+                  return;
+                }
+                if (recoveryPassword !== recoveryConfirm) {
+                  setRecoveryError('Passwords do not match.');
+                  return;
+                }
+                setRecoverySaving(true);
+                try {
+                  await updateSupabasePassword(recoveryPassword);
+                  setRecoverySuccess('Password updated successfully!');
+                  window.setTimeout(() => {
+                    setRecoveryModalOpen(false);
+                  }, 1400);
+                } catch (err) {
+                  setRecoveryError(
+                    err instanceof Error
+                      ? err.message
+                      : 'Failed to update password.'
+                  );
+                } finally {
+                  setRecoverySaving(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label
+                  htmlFor="recovery-new-password"
+                  className="block text-xs font-semibold text-[#1E122B] mb-1"
+                >
+                  New Password *
+                </label>
+                <input
+                  id="recovery-new-password"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={recoveryPassword}
+                  onChange={(e) => setRecoveryPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full h-10 px-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="recovery-confirm-password"
+                  className="block text-xs font-semibold text-[#1E122B] mb-1"
+                >
+                  Confirm New Password *
+                </label>
+                <input
+                  id="recovery-confirm-password"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={recoveryConfirm}
+                  onChange={(e) => setRecoveryConfirm(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full h-10 px-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={recoverySaving}
+                className="w-full h-10 px-4 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 cursor-pointer"
+              >
+                {recoverySaving ? 'Updating Password...' : 'Save New Password'}
+              </button>
+            </form>
           </div>
         </div>
       )}

@@ -247,7 +247,16 @@ export function saveLocalCatalogOverride(products: Product[]): void {
   try {
     localStorage.setItem(LOCAL_PRODUCTS_KEY, JSON.stringify(products));
   } catch {
-    // Ignore storage errors
+    try {
+      const compact = products.map((p) =>
+        p.videoUrl && p.videoUrl.startsWith('data:video/') && p.videoUrl.length > 300000
+          ? { ...p, videoUrl: undefined }
+          : p
+      );
+      localStorage.setItem(LOCAL_PRODUCTS_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore storage errors
+    }
   }
 }
 

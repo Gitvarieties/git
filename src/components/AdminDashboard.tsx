@@ -14,13 +14,17 @@ import {
   Download,
   Edit3,
   Eye,
+  EyeOff,
   FileText,
+  Film,
   FolderKanban,
   Image as ImageIcon,
   Lock,
   LogOut,
+  Mail,
   Menu,
   Package,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -31,6 +35,7 @@ import {
   Trash2,
   Upload,
   Users,
+  Video,
   Volume2,
   X,
   XCircle,
@@ -41,6 +46,12 @@ import {
   formatNaira,
 } from '../data/initialProducts';
 import { compressImageToDataUrl } from '../lib/imageUtils';
+import {
+  isDirectVideoUrl,
+  parseProductVideo,
+  prepareProductVideoUpload,
+  validateVideoLinkInput,
+} from '../lib/videoUtils';
 import {
   getAllLocalOrders,
   getLocalAccounts,
@@ -76,10 +87,13 @@ import {
   fetchAllOrders,
   generateSafeId,
   getSupabaseSyncStatus,
+  isVerifiedAdmin,
   markOrderSeenInStore,
   migrateCachedProductsToSupabase,
   renameCategoryInProductsInStore,
   saveStoreSettingsToStore,
+  sendPasswordReset,
+  signInWithEmailPassword,
   subscribeToAdminOrders,
   SUPABASE_SQL_SETUP_SNIPPET,
   SUPABASE_STATUS_EVENT,
@@ -128,6 +142,7 @@ interface AdminDashboardProps {
   onPagesContentChanged: (pages: PagesContentConfig) => void;
   onRefreshAll: () => Promise<void>;
   onLogout: () => Promise<void>;
+  onAdminAuthenticated?: (signedInUser: StoreUser) => void;
   onBackToStore?: () => void;
   initialFocusOrderId?: string | null;
   onClearFocusOrder?: () => void;
@@ -283,6 +298,7 @@ export function AdminDashboard({
   onPagesContentChanged,
   onRefreshAll,
   onLogout,
+  onAdminAuthenticated,
   onBackToStore,
   initialFocusOrderId = null,
   onClearFocusOrder,
@@ -290,6 +306,17 @@ export function AdminDashboard({
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('products');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Admin Login (Supabase Auth Email + Password) state when not logged in
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [resetEmailInput, setResetEmailInput] = useState('');
+  const [resetSending, setResetSending] = useState(false);
+  const [resetSuccessMsg, setResetSuccessMsg] = useState<string | null>(null);
 
   // Products state & modal
   const [productSearch, setProductSearch] = useState('');
@@ -315,12 +342,17 @@ export function AdminDashboard({
       description: '',
       imageUrl: BOUTIQUE_GALLERY_PRESETS[0].url,
       imageUrls: [BOUTIQUE_GALLERY_PRESETS[0].url],
+      videoUrl: null,
       inStock: true,
       stockQty: 15,
       featured: false,
     };
   });
   const [imageUrlInput, setImageUrlInput] = useState('');
+  const [videoLinkInput, setVideoLinkInput] = useState('');
+  const [videoInputMode, setVideoInputMode] = useState<'upload' | 'link'>('upload');
+  const [uploadingProductVideo, setUploadingProductVideo] = useState(false);
+  const [productVideoWarning, setProductVideoWarning] = useState<string | null>(null);
   const [oldPriceText, setOldPriceText] = useState('');
   const [stockQtyText, setStockQtyText] = useState('15');
   const [uploadingProductImg, setUploadingProductImg] = useState(false);
@@ -329,6 +361,7 @@ export function AdminDashboard({
   const [productError, setProductError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const productFileRef = useRef<HTMLInputElement | null>(null);
+  const productVideoRef = useRef<HTMLInputElement | null>(null);
 
   // Orders state
   const [orders, setOrders] = useState<Order[]>([]);
@@ -448,10 +481,10 @@ export function AdminDashboard({
     }
   }, [activeProducts, categories, moveProductId, moveTargetCategory]);
 
-  // Frontend-only check per requirement
-  const hasFrontendAdminAccess =
-    isAdmin &&
-    Boolean(user?.email && user.email.toLowerCase().trim() === ADMIN_EMAIL);
+  // Admin access check via Supabase Auth user email/role
+  const hasFrontendAdminAccess = Boolean(
+    user && (isAdmin || isVerifiedAdmin(user))
+  );
 
   const hasCloudAdminAccess = hasFrontendAdminAccess;
 
@@ -712,11 +745,17 @@ export function AdminDashboard({
       const res = await migrateCachedProductsToSupabase(activeProducts);
       onProductsChanged(res.products);
       saveLocalCatalogOverride(res.products);
-      setProductMsg(
-        `${res.migratedCount} ${
-          res.migratedCount === 1 ? 'product' : 'products'
-        } synced successfully`
-      );
+      if (res.migratedCount === 0 && res.products.length === 0) {
+        setProductMsg(
+          'No products found in cache. Tap Add Product to upload your real products.'
+        );
+      } else {
+        setProductMsg(
+          `${res.migratedCount} ${
+            res.migratedCount === 1 ? 'product' : 'products'
+          } synced successfully`
+        );
+      }
       setSupabaseStatus(getSupabaseSyncStatus());
     } catch (err) {
       setSupabaseStatus(getSupabaseSyncStatus());
@@ -978,11 +1017,16 @@ export function AdminDashboard({
       description: '',
       imageUrl: '',
       imageUrls: [],
+      videoUrl: null,
       inStock: true,
       stockQty: 15,
       featured: false,
     });
     setImageUrlInput('');
+    setVideoLinkInput('');
+    setVideoInputMode('upload');
+    setUploadingProductVideo(false);
+    setProductVideoWarning(null);
     setOldPriceText('');
     setStockQtyText('15');
     setProductError(null);
@@ -1007,6 +1051,8 @@ export function AdminDashboard({
       .filter(Boolean)
       .filter((u, idx, arr) => arr.indexOf(u) === idx)
       .slice(0, 5);
+    const existingVideo = String(product.videoUrl ?? '').trim();
+    const isUploadedVideo = existingVideo && isDirectVideoUrl(existingVideo) && existingVideo.startsWith('data:video/');
     setFormState({
       name: product.name,
       category: product.category,
@@ -1023,11 +1069,16 @@ export function AdminDashboard({
       description: product.description,
       imageUrl: existingGallery[0] || '',
       imageUrls: existingGallery,
+      videoUrl: existingVideo || null,
       inStock: product.inStock,
       stockQty: initialStock,
       featured: product.featured,
     });
     setImageUrlInput('');
+    setVideoLinkInput(existingVideo && !isUploadedVideo ? existingVideo : '');
+    setVideoInputMode(existingVideo && !isUploadedVideo ? 'link' : 'upload');
+    setUploadingProductVideo(false);
+    setProductVideoWarning(null);
     setOldPriceText(product.oldPriceNgn ? String(product.oldPriceNgn) : '');
     setStockQtyText(String(initialStock));
     setProductError(null);
@@ -1140,6 +1191,63 @@ export function AdminDashboard({
     });
   };
 
+  const handleProductVideoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadingProductVideo(true);
+    setProductError(null);
+    setProductVideoWarning(null);
+    try {
+      const preparedUrl = await prepareProductVideoUpload(file);
+      setFormState((prev) => ({
+        ...prev,
+        videoUrl: preparedUrl,
+      }));
+      setVideoLinkInput('');
+      setVideoInputMode('upload');
+    } catch (err) {
+      setProductError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load product video. Please select an MP4 up to 30 seconds and 20MB.'
+      );
+    } finally {
+      setUploadingProductVideo(false);
+    }
+  };
+
+  const handleApplyVideoLink = (linkOverride?: string) => {
+    const raw = (linkOverride ?? videoLinkInput).trim();
+    if (!raw) {
+      setFormState((prev) => ({ ...prev, videoUrl: null }));
+      setProductVideoWarning(null);
+      return;
+    }
+    const validation = validateVideoLinkInput(raw);
+    if (!validation.valid) {
+      setProductError(
+        validation.error || 'Please enter a valid YouTube, TikTok, or Instagram link.'
+      );
+      return;
+    }
+    setProductError(null);
+    setProductVideoWarning(validation.warning ?? null);
+    setFormState((prev) => ({
+      ...prev,
+      videoUrl: validation.normalizedUrl,
+    }));
+  };
+
+  const handleRemoveProductVideo = () => {
+    setFormState((prev) => ({ ...prev, videoUrl: null }));
+    setVideoLinkInput('');
+    setProductVideoWarning(null);
+  };
+
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProduct(true);
@@ -1175,10 +1283,31 @@ export function AdminDashboard({
       return;
     }
 
+    let resolvedVideoUrl: string | null = formState.videoUrl
+      ? String(formState.videoUrl).trim()
+      : null;
+    if (videoInputMode === 'link') {
+      const typedVideoLink = videoLinkInput.trim();
+      if (typedVideoLink) {
+        const validation = validateVideoLinkInput(typedVideoLink);
+        if (!validation.valid) {
+          setProductError(
+            validation.error || 'Please enter a valid YouTube, TikTok, or Instagram video link.'
+          );
+          setSavingProduct(false);
+          return;
+        }
+        resolvedVideoUrl = validation.normalizedUrl;
+      } else if (resolvedVideoUrl && !resolvedVideoUrl.startsWith('data:video/')) {
+        resolvedVideoUrl = null;
+      }
+    }
+
     const payload: ProductInput = {
       ...formState,
       imageUrl: combinedImages[0],
       imageUrls: combinedImages,
+      videoUrl: resolvedVideoUrl,
       oldPriceNgn: parsedOld,
       stockQty: parsedStockQty,
       inStock:
@@ -1205,6 +1334,7 @@ export function AdminDashboard({
         description: payload.description.trim(),
         imageUrl: combinedImages[0],
         imageUrls: combinedImages,
+        videoUrl: resolvedVideoUrl || undefined,
         inStock: payload.inStock,
         stockQty: parsedStockQty ?? undefined,
         featured: payload.featured,
@@ -1798,10 +1928,246 @@ export function AdminDashboard({
     setPagesMsg('Storefront page copy restored to defaults.');
   };
 
+  const handleAdminLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setResetSuccessMsg(null);
+    setLoginLoading(true);
+    try {
+      const signedIn = await signInWithEmailPassword(loginEmail, loginPassword);
+      setLoginPassword('');
+      onAdminAuthenticated?.(signedIn);
+      if (!isVerifiedAdmin(signedIn)) {
+        setLoginError(
+          `Signed in as ${signedIn.email}, which does not have Admin role. Please sign in with your store admin email.`
+        );
+      }
+    } catch (err) {
+      setLoginError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to sign in. Please check your email and password.'
+      );
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleAdminForgotPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setResetSuccessMsg(null);
+    setResetSending(true);
+    try {
+      const targetEmail = (resetEmailInput || loginEmail).trim().toLowerCase();
+      await sendPasswordReset(targetEmail, '/admin');
+      setResetSuccessMsg(
+        `Password reset email sent to ${targetEmail} via Supabase Auth. Check your inbox and spam folder.`
+      );
+      setForgotMode(false);
+    } catch (err) {
+      setLoginError(
+        err instanceof Error
+          ? err.message
+          : 'Could not send password reset email.'
+      );
+    } finally {
+      setResetSending(false);
+    }
+  };
+
   if (!authReady) {
     return (
       <section className="max-w-3xl mx-auto px-4 py-16 text-center text-sm text-[#57486B]">
         Checking admin session...
+      </section>
+    );
+  }
+
+  if (!user) {
+    return (
+      <section className="max-w-md mx-auto px-4 py-12 sm:py-16">
+        <div className="bg-white border border-[#E8DFF0] rounded-2xl p-6 sm:p-8 shadow-sm">
+          <div className="text-center mb-6">
+            <div className="w-12 h-12 rounded-xl bg-[#F4EFF8] text-[#5B21B6] border border-[#DFC484]/60 flex items-center justify-center mx-auto mb-3">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <p className="text-xs uppercase tracking-[0.18em] text-[#9A6E15] font-semibold mb-1">
+              {storeSettings.brandName || 'Git Varieties and Essentials Store'}
+            </p>
+            <h1 className="font-display text-2xl font-semibold text-[#1E122B]">
+              Admin Login
+            </h1>
+            <p className="text-sm text-[#57486B] mt-1">
+              Sign in with your Supabase Auth admin email and password to manage Products, Orders, and Categories.
+            </p>
+          </div>
+
+          {loginError && (
+            <div
+              role="alert"
+              className="mb-4 p-3 rounded-lg bg-[#FDF2F4] border border-[#F5C2C7] text-xs text-[#842029]"
+            >
+              {loginError}
+            </div>
+          )}
+
+          {resetSuccessMsg && (
+            <div
+              role="status"
+              className="mb-4 p-3 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-xs text-[#065F46]"
+            >
+              {resetSuccessMsg}
+            </div>
+          )}
+
+          {forgotMode ? (
+            <form onSubmit={handleAdminForgotPasswordSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-reset-email"
+                  className="block text-xs font-semibold text-[#1E122B] mb-1"
+                >
+                  Admin Email Address *
+                </label>
+                <div className="relative">
+                  <Mail
+                    className="w-4 h-4 text-[#7A6B8D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="admin-reset-email"
+                    type="email"
+                    required
+                    maxLength={150}
+                    value={resetEmailInput}
+                    onChange={(e) => setResetEmailInput(e.target.value)}
+                    placeholder="Enter your admin email"
+                    className="w-full h-11 pl-9 pr-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={resetSending}
+                className="w-full h-11 px-4 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {resetSending ? 'Sending Reset Email...' : 'Send Password Reset Email'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode(false);
+                  setLoginError(null);
+                }}
+                className="w-full h-10 text-xs font-semibold text-[#5B21B6] hover:underline cursor-pointer"
+              >
+                Back to Admin Login
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleAdminLoginSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-login-email"
+                  className="block text-xs font-semibold text-[#1E122B] mb-1"
+                >
+                  Email Address *
+                </label>
+                <div className="relative">
+                  <Mail
+                    className="w-4 h-4 text-[#7A6B8D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="admin-login-email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    maxLength={150}
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="Enter your admin email"
+                    className="w-full h-11 pl-9 pr-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    htmlFor="admin-login-password"
+                    className="block text-xs font-semibold text-[#1E122B]"
+                  >
+                    Password *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetEmailInput(loginEmail);
+                      setForgotMode(true);
+                      setLoginError(null);
+                      setResetSuccessMsg(null);
+                    }}
+                    className="text-xs font-semibold text-[#5B21B6] hover:underline cursor-pointer"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+                <div className="relative">
+                  <Lock
+                    className="w-4 h-4 text-[#7A6B8D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="admin-login-password"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full h-11 pl-9 pr-10 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B5B7E] hover:text-[#1E122B] cursor-pointer"
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showLoginPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loginLoading}
+                className="w-full h-11 px-4 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] border-b-2 border-[#C9972C] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {loginLoading ? 'Signing In...' : 'Sign In to Admin'}
+              </button>
+            </form>
+          )}
+
+          {onBackToStore && (
+            <div className="mt-5 pt-4 border-t border-[#E8DFF0] text-center">
+              <button
+                type="button"
+                onClick={onBackToStore}
+                className="text-xs font-semibold text-[#57486B] hover:text-[#5B21B6] cursor-pointer"
+              >
+                Return to Storefront
+              </button>
+            </div>
+          )}
+        </div>
       </section>
     );
   }
@@ -1817,17 +2183,27 @@ export function AdminDashboard({
             Access denied
           </h1>
           <p className="text-sm text-[#57486B]">
-            Only {ADMIN_EMAIL} is authorized to view the Admin Dashboard.
+            Signed in as <strong className="text-[#1E122B]">{user.email}</strong>. Only the store admin account ({ADMIN_EMAIL}) is authorized to view the Admin Dashboard.
           </p>
-          {onBackToStore && (
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <button
               type="button"
-              onClick={onBackToStore}
-              className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] cursor-pointer"
+              onClick={() => void onLogout()}
+              className="h-10 px-4 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] inline-flex items-center gap-1.5 cursor-pointer"
             >
-              Return Home
+              <LogOut className="w-4 h-4" />
+              <span>Logout &amp; Switch Account</span>
             </button>
-          )}
+            {onBackToStore && (
+              <button
+                type="button"
+                onClick={onBackToStore}
+                className="h-10 px-4 border border-[#D4C3E8] text-[#1E122B] text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] cursor-pointer"
+              >
+                Return Home
+              </button>
+            )}
+          </div>
         </div>
       </section>
     );
@@ -2115,18 +2491,6 @@ export function AdminDashboard({
 
               <button
                 type="button"
-                disabled={migratingToSupabase}
-                onClick={() => void handleMigrateProductsToSupabase()}
-                className="h-10 px-4 bg-[#C9972C] text-[#1E122B] text-xs sm:text-sm font-bold rounded-lg hover:bg-[#B8861E] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
-              >
-                <Database className="w-4 h-4" />
-                <span>
-                  {migratingToSupabase ? 'Syncing...' : 'Sync to Supabase'}
-                </span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => {
                   void onRefreshAll();
                   void loadOrdersAndCustomers(undefined, true);
@@ -2189,7 +2553,7 @@ export function AdminDashboard({
                     <span>
                       {migratingToSupabase
                         ? 'Syncing...'
-                        : 'Retry Sync & Migrate 17 Products'}
+                        : 'Retry Sync to Supabase'}
                     </span>
                   </button>
                 </div>
@@ -2420,19 +2784,6 @@ export function AdminDashboard({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={migratingToSupabase}
-                    onClick={() => void handleMigrateProductsToSupabase()}
-                    className="h-10 px-4 border border-[#C9972C] bg-[#FFFBEB] text-[#7C560A] text-xs sm:text-sm font-semibold rounded-lg hover:bg-[#FEF3C7] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Database className="w-4 h-4" />
-                    <span>
-                      {migratingToSupabase
-                        ? 'Syncing...'
-                        : `Sync to Supabase (${activeProducts.length})`}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={openCreateModal}
                     className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                   >
@@ -2580,7 +2931,23 @@ export function AdminDashboard({
                             colSpan={5}
                             className="py-10 px-4 text-center text-sm text-[#57486B]"
                           >
-                            No products match your search or selected category.
+                            {activeProducts.length === 0 ? (
+                              <div className="space-y-3">
+                                <p className="font-semibold text-[#1E122B]">
+                                  No products yet - Add Product
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={openCreateModal}
+                                  className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] inline-flex items-center justify-center gap-2 cursor-pointer"
+                                >
+                                  <Plus className="w-4 h-4" />
+                                  <span>Add Product</span>
+                                </button>
+                              </div>
+                            ) : (
+                              'No products match your search or selected category.'
+                            )}
                           </td>
                         </tr>
                       )}
@@ -5047,6 +5414,158 @@ export function AdminDashboard({
                 </div>
               </div>
 
+              {/* Product Video (Optional) */}
+              <div className="p-4 rounded-xl bg-[#FAF8FB] border border-[#E2D6EE] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-[#1E122B] inline-flex items-center gap-1.5">
+                    <Video className="w-4 h-4 text-[#5B21B6]" />
+                    <span>Product Video (Optional)</span>
+                  </label>
+                  {formState.videoUrl && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveProductVideo}
+                      className="text-xs font-semibold text-[#842029] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove Video</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVideoInputMode('upload')}
+                    className={`h-9 px-3 rounded-lg text-xs font-semibold border inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      videoInputMode === 'upload'
+                        ? 'bg-[#5B21B6] text-white border-[#5B21B6]'
+                        : 'bg-white text-[#1E122B] border-[#D4C3E8] hover:bg-[#F4EFF8]'
+                    }`}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload MP4 Video</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVideoInputMode('link')}
+                    className={`h-9 px-3 rounded-lg text-xs font-semibold border inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      videoInputMode === 'link'
+                        ? 'bg-[#5B21B6] text-white border-[#5B21B6]'
+                        : 'bg-white text-[#1E122B] border-[#D4C3E8] hover:bg-[#F4EFF8]'
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    <span>YouTube / TikTok / IG Link</span>
+                  </button>
+                </div>
+
+                {videoInputMode === 'upload' ? (
+                  <div className="space-y-2">
+                    <input
+                      ref={productVideoRef}
+                      type="file"
+                      accept="video/mp4,.mp4"
+                      onChange={(e) => void handleProductVideoUpload(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingProductVideo}
+                      onClick={() => productVideoRef.current?.click()}
+                      className="w-full h-11 px-4 border-2 border-dashed border-[#5B21B6] bg-[#F4EFF8] hover:bg-[#EDE4F5] disabled:opacity-60 text-[#5B21B6] text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Video className="w-4 h-4" />
+                      <span>
+                        {uploadingProductVideo
+                          ? 'Checking & preparing video...'
+                          : formState.videoUrl && isDirectVideoUrl(String(formState.videoUrl))
+                          ? 'Replace Video from Phone (MP4)'
+                          : 'Upload Video from Phone (MP4, max 30s, max 20MB)'}
+                      </span>
+                    </button>
+                    <p className="text-[11px] text-[#6B5B7E]">
+                      MP4 format only · Maximum 30 seconds · Maximum 20MB.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="prod-video-link"
+                        type="url"
+                        value={videoLinkInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setVideoLinkInput(val);
+                          if (!val.trim()) {
+                            setFormState((prev) => ({ ...prev, videoUrl: null }));
+                            setProductVideoWarning(null);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (videoLinkInput.trim()) {
+                            handleApplyVideoLink();
+                          }
+                        }}
+                        placeholder="Paste YouTube, TikTok, or Instagram video link (https://...)"
+                        className="flex-1 h-10 px-3.5 text-xs bg-white border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
+                      />
+                      {videoLinkInput.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => handleApplyVideoLink()}
+                          className="h-10 px-3 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] cursor-pointer whitespace-nowrap"
+                        >
+                          Use Video
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#6B5B7E]">
+                      Supports YouTube, YouTube Shorts, TikTok, and Instagram Reels/Posts.
+                    </p>
+                  </div>
+                )}
+
+                {productVideoWarning && (
+                  <p className="text-[11px] text-[#8F6510] bg-[#FEF9EC] border border-[#F5D78E] rounded-lg px-2.5 py-1.5">
+                    {productVideoWarning}
+                  </p>
+                )}
+
+                {formState.videoUrl && (() => {
+                  const parsed = parseProductVideo(String(formState.videoUrl));
+                  if (!parsed) return null;
+                  return (
+                    <div className="rounded-lg border border-[#D4C3E8] bg-white overflow-hidden">
+                      <div className="px-3 py-2 bg-[#F4EFF8] border-b border-[#E8DFF0] flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[#5B21B6] inline-flex items-center gap-1.5">
+                          <Play className="w-3.5 h-3.5 fill-[#5B21B6]" />
+                          <span>
+                            {parsed.isDirectVideo
+                              ? 'Uploaded MP4 Video Ready'
+                              : `${parsed.provider.charAt(0).toUpperCase() + parsed.provider.slice(1)} Video Linked`}
+                          </span>
+                        </span>
+                        <span className="text-[11px] text-[#6B5B7E]">Saves with product</span>
+                      </div>
+                      {parsed.isDirectVideo ? (
+                        <video
+                          src={parsed.embedUrl}
+                          controls
+                          playsInline
+                          className="w-full max-h-48 bg-black"
+                        />
+                      ) : (
+                        <p className="px-3 py-2 text-xs text-[#4A3B5C] truncate">
+                          {parsed.originalUrl}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
               <div>
                 <label
                   htmlFor="prod-desc"
@@ -5114,7 +5633,7 @@ export function AdminDashboard({
                 </button>
                 <button
                   type="submit"
-                  disabled={savingProduct || uploadingProductImg}
+                  disabled={savingProduct || uploadingProductImg || uploadingProductVideo}
                   className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 cursor-pointer"
                 >
                   {savingProduct

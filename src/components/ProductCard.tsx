@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Heart, Share2, ShoppingBag, Sparkles, Star } from 'lucide-react';
+import { Check, Heart, Play, Share2, ShoppingBag, Sparkles, Star } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
 import { type Product } from '../types';
 
@@ -57,6 +57,16 @@ export function ProductCard({
             </div>
           )}
         </button>
+
+        {Boolean(product.videoUrl) && (
+          <div
+            aria-label="Product has video"
+            title="Video available"
+            className="pointer-events-none absolute top-2.5 left-2.5 w-7 h-7 rounded-full bg-[#1E122B]/80 border border-[#C9972C] text-white flex items-center justify-center shadow-xs"
+          >
+            <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" aria-hidden="true" />
+          </div>
+        )}
 
         {(onShare || onToggleSave) && (
           <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">

@@ -178,6 +178,7 @@ export interface Product {
   description: string;
   imageUrl: string;
   imageUrls?: string[];
+  videoUrl?: string;
   inStock: boolean;
   stockQty?: number;
   featured: boolean;

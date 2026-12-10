@@ -1,5 +1,8 @@
 import { type User as SupabaseAuthUser } from '@supabase/supabase-js';
-import { INITIAL_PRODUCTS } from '../data/initialProducts';
+import {
+  INITIAL_PRODUCTS,
+  isFakeStarterProduct,
+} from '../data/initialProducts';
 import {
   ADMIN_EMAIL,
   buildWhatsAppUrlFromDisplay,
@@ -37,6 +40,7 @@ import {
   updateLocalOrderStatus,
 } from './localAuth';
 import { supabase } from './supabase';
+import { VIDEO_STORAGE_PREFIX } from './videoUtils';
 
 export interface StoreUser {
   uid: string;
@@ -44,6 +48,8 @@ export interface StoreUser {
   displayName: string;
   emailVerified: boolean;
   phone?: string;
+  role?: string;
+  isAdmin?: boolean;
 }
 
 export interface SupabaseSyncStatus {
@@ -55,6 +61,7 @@ export interface SupabaseSyncStatus {
 }
 
 export const SUPABASE_STATUS_EVENT = 'git-varieties-supabase-status';
+export const PASSWORD_RECOVERY_EVENT = 'git-varieties-password-recovery';
 
 export const SUPABASE_SQL_SETUP_SNIPPET = `-- Run this in your Supabase Dashboard -> SQL Editor to allow storefront access to products & orders
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
@@ -141,7 +148,21 @@ function writeCacheEnvelopeData<T>(key: string, data: T): void {
     const envelope: CacheEnvelope<T> = { ts: Date.now(), data };
     window.localStorage.setItem(key, JSON.stringify(envelope));
   } catch {
-    // Ignore storage quota overflow
+    if (key === PRODUCTS_CACHE_KEY && Array.isArray(data)) {
+      try {
+        const compact = (data as unknown as Product[]).map((p) =>
+          p.videoUrl && p.videoUrl.startsWith('data:video/') && p.videoUrl.length > 300000
+            ? { ...p, videoUrl: undefined }
+            : p
+        );
+        window.localStorage.setItem(
+          key,
+          JSON.stringify({ ts: Date.now(), data: compact })
+        );
+      } catch {
+        // Ignore storage quota overflow
+      }
+    }
   }
 }
 
@@ -163,6 +184,9 @@ function formatSupabaseError(err: unknown, fallback: string): string {
     const msg = String(rec.message ?? '');
     if (code === '42501' || /permission denied/i.test(msg)) {
       return 'Supabase table permission denied (42501). Run the SQL permission grant in Supabase SQL Editor to enable live database sync.';
+    }
+    if (/413|payload too large|request entity too large/i.test(msg)) {
+      return 'Uploaded video file is too large for database sync without Supabase Storage. Please upload a smaller MP4 or paste a YouTube/TikTok/Instagram link.';
     }
     if (msg) return msg;
   }
@@ -204,18 +228,34 @@ function normalizeCategory(raw: unknown): ProductCategory {
 
 function mapSupabaseUser(user: SupabaseAuthUser | null): StoreUser | null {
   if (!user) return null;
-  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const userMeta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
   const email = (user.email ?? '').trim().toLowerCase();
   const displayName = String(
-    meta.full_name ?? meta.name ?? (email ? email.split('@')[0] : 'Valued Customer')
+    userMeta.full_name ??
+      userMeta.name ??
+      (email ? email.split('@')[0] : 'Valued Customer')
   ).trim();
-  const phone = typeof meta.phone === 'string' ? meta.phone : '';
+  const phone = typeof userMeta.phone === 'string' ? userMeta.phone : '';
+  const rawRole = String(appMeta.role ?? userMeta.role ?? '')
+    .trim()
+    .toLowerCase();
+  const hasAdminRole =
+    email === ADMIN_EMAIL ||
+    rawRole === 'admin' ||
+    rawRole === 'superadmin' ||
+    rawRole === 'owner' ||
+    appMeta.is_admin === true ||
+    userMeta.is_admin === true;
+
   return {
     uid: user.id,
     email,
-    displayName: displayName || 'Valued Customer',
-    emailVerified: Boolean(user.email_confirmed_at || email === ADMIN_EMAIL),
+    displayName: displayName || (hasAdminRole ? 'Store Admin' : 'Valued Customer'),
+    emailVerified: Boolean(user.email_confirmed_at || hasAdminRole),
     phone,
+    role: hasAdminRole ? 'admin' : rawRole || 'customer',
+    isAdmin: hasAdminRole,
   };
 }
 
@@ -224,8 +264,15 @@ export function getCurrentStoreUser(): StoreUser | null {
 }
 
 export function isVerifiedAdmin(user: StoreUser | null): boolean {
+  if (!user) return false;
+  const email = (user.email ?? '').toLowerCase().trim();
+  const role = (user.role ?? '').toLowerCase().trim();
   return Boolean(
-    user?.email && user.email.toLowerCase().trim() === ADMIN_EMAIL
+    user.isAdmin ||
+      email === ADMIN_EMAIL ||
+      role === 'admin' ||
+      role === 'superadmin' ||
+      role === 'owner'
   );
 }
 
@@ -246,12 +293,15 @@ export function onAuthStateChange(
       }
       const localSess = getLocalSession();
       if (localSess) {
+        const localEmail = localSess.email.trim().toLowerCase();
         const localMapped: StoreUser = {
-          uid: `local-${localSess.email.replace(/[^a-z0-9]/gi, '_')}`,
-          email: localSess.email.trim().toLowerCase(),
+          uid: `local-${localEmail.replace(/[^a-z0-9]/gi, '_')}`,
+          email: localEmail,
           displayName: localSess.name,
           emailVerified: true,
           phone: localSess.phone,
+          role: localEmail === ADMIN_EMAIL ? 'admin' : 'customer',
+          isAdmin: localEmail === ADMIN_EMAIL,
         };
         currentStoreUserSnapshot = localMapped;
         callback(localMapped);
@@ -267,8 +317,11 @@ export function onAuthStateChange(
     });
 
   const { data: subscriptionWrapper } = supabase.auth.onAuthStateChange(
-    (_event, session) => {
+    (event, session) => {
       if (!active) return;
+      if (event === 'PASSWORD_RECOVERY' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(PASSWORD_RECOVERY_EVENT));
+      }
       const mapped = mapSupabaseUser(session?.user ?? null);
       if (mapped) {
         currentStoreUserSnapshot = mapped;
@@ -277,12 +330,15 @@ export function onAuthStateChange(
       }
       const localSess = getLocalSession();
       if (localSess) {
+        const localEmail = localSess.email.trim().toLowerCase();
         const localMapped: StoreUser = {
-          uid: `local-${localSess.email.replace(/[^a-z0-9]/gi, '_')}`,
-          email: localSess.email.trim().toLowerCase(),
+          uid: `local-${localEmail.replace(/[^a-z0-9]/gi, '_')}`,
+          email: localEmail,
           displayName: localSess.name,
           emailVerified: true,
           phone: localSess.phone,
+          role: localEmail === ADMIN_EMAIL ? 'admin' : 'customer',
+          isAdmin: localEmail === ADMIN_EMAIL,
         };
         currentStoreUserSnapshot = localMapped;
         callback(localMapped);
@@ -395,19 +451,22 @@ export async function signInWithEmailPassword(
     }
     if (/network|fetch/i.test(error.message)) {
       const localAcc = signInLocalAccount(normalizedEmail, passwordInput);
+      const localEmail = localAcc.email.trim().toLowerCase();
       const localUser: StoreUser = {
-        uid: `local-${localAcc.email.replace(/[^a-z0-9]/gi, '_')}`,
-        email: localAcc.email,
+        uid: `local-${localEmail.replace(/[^a-z0-9]/gi, '_')}`,
+        email: localEmail,
         displayName: localAcc.name,
         emailVerified: true,
         phone: localAcc.phone,
+        role: localEmail === ADMIN_EMAIL ? 'admin' : 'customer',
+        isAdmin: localEmail === ADMIN_EMAIL,
       };
       currentStoreUserSnapshot = localUser;
       return localUser;
     }
     throw new Error(
       /invalid login credentials/i.test(error.message)
-        ? 'Incorrect email or password. If you just switched to Supabase, tap Create Account to register this email.'
+        ? 'Incorrect email or password. Please check your credentials or tap Forgot Password.'
         : error.message
     );
   }
@@ -420,17 +479,38 @@ export async function signInWithEmailPassword(
   return mapped;
 }
 
-export async function sendPasswordReset(emailInput: string): Promise<void> {
+export async function sendPasswordReset(
+  emailInput: string,
+  redirectPath?: string
+): Promise<void> {
   const normalizedEmail = emailInput.trim().toLowerCase().slice(0, 150);
   if (!normalizedEmail || !normalizedEmail.includes('@')) {
     throw new Error('Please enter your Email Address first.');
   }
+  const targetPath =
+    redirectPath ??
+    (typeof window !== 'undefined' &&
+    window.location.pathname.toLowerCase().startsWith('/admin')
+      ? '/admin'
+      : '/');
   const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
     redirectTo:
-      typeof window !== 'undefined' ? window.location.origin : undefined,
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${targetPath}`
+        : undefined,
   });
   if (error) {
     throw new Error(error.message || 'Could not send password reset email.');
+  }
+}
+
+export async function updateSupabasePassword(newPassword: string): Promise<void> {
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('New password must be at least 6 characters.');
+  }
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) {
+    throw new Error(error.message || 'Could not update password.');
   }
 }
 
@@ -473,6 +553,7 @@ export interface ProductInput {
   description: string;
   imageUrl: string;
   imageUrls?: string[];
+  videoUrl?: string | null;
   inStock: boolean;
   stockQty?: number | null;
   featured: boolean;
@@ -483,8 +564,9 @@ function normalizeImageUrls(primaryUrl: string, gallery?: string[]): string[] {
     ...(Array.isArray(gallery) ? gallery : []),
     primaryUrl,
   ]
-    .map((u) => String(u ?? '').trim().slice(0, 750000))
-    .filter((u) => u.length >= 1);
+    .map((u) => String(u ?? '').trim())
+    .filter((u) => u.length >= 1 && !u.startsWith(VIDEO_STORAGE_PREFIX))
+    .map((u) => u.slice(0, 750000));
   const deduped: string[] = [];
   for (const url of combined) {
     if (!deduped.includes(url)) {
@@ -493,6 +575,15 @@ function normalizeImageUrls(primaryUrl: string, gallery?: string[]): string[] {
     if (deduped.length >= 5) break;
   }
   return deduped;
+}
+
+function sanitizeVideoUrl(raw?: string | null): string | null {
+  const clean = String(raw ?? '').trim();
+  if (!clean) return null;
+  if (clean.startsWith('data:video/')) {
+    return clean.slice(0, 30000000);
+  }
+  return clean.slice(0, 1000);
 }
 
 function sanitizeProductInput(input: ProductInput): {
@@ -505,6 +596,7 @@ function sanitizeProductInput(input: ProductInput): {
   description: string;
   imageUrl: string;
   imageUrls: string[];
+  videoUrl: string | null;
   inStock: boolean;
   stockQty: number | null;
   featured: boolean;
@@ -553,6 +645,7 @@ function sanitizeProductInput(input: ProductInput): {
     throw new Error('Please upload a product picture or enter an image URL.');
   }
   const imageUrl = imageUrls[0];
+  const videoUrl = sanitizeVideoUrl(input.videoUrl);
 
   const resolvedInStock =
     stockQty !== null ? stockQty > 0 && Boolean(input.inStock) : Boolean(input.inStock);
@@ -567,6 +660,7 @@ function sanitizeProductInput(input: ProductInput): {
     description,
     imageUrl,
     imageUrls,
+    videoUrl,
     inStock: resolvedInStock,
     stockQty,
     featured: Boolean(input.featured),
@@ -619,6 +713,7 @@ function parseImageUrlsField(raw: unknown): string[] {
 interface StoredProductMeta {
   subCategory?: string;
   sizes?: string;
+  videoUrl?: string;
   featured?: boolean;
   reviews?: ProductReview[];
   isStarterPlaceholder?: boolean;
@@ -649,9 +744,16 @@ function saveProductMetaEntry(
     const uuid = deterministicUuidFromKey(id);
     const nameKey = `name:${name.trim().toLowerCase()}`;
     const existing = map[id] ?? map[uuid] ?? map[nameKey] ?? {};
+    const safeVideoMeta =
+      meta.videoUrl &&
+      meta.videoUrl.startsWith('data:video/') &&
+      meta.videoUrl.length > 300000
+        ? undefined
+        : meta.videoUrl;
     const merged: StoredProductMeta = {
       ...existing,
       ...meta,
+      videoUrl: safeVideoMeta,
       reviews:
         meta.reviews !== undefined ? meta.reviews : existing.reviews,
     };
@@ -685,6 +787,7 @@ function getStarterOrStoredProductMeta(
   return {
     subCategory: stored?.subCategory ?? starterMatch?.subCategory,
     sizes: stored?.sizes ?? starterMatch?.sizes,
+    videoUrl: stored?.videoUrl ?? starterMatch?.videoUrl,
     featured:
       stored?.featured !== undefined
         ? stored.featured
@@ -732,13 +835,33 @@ function mapProductRow(rawRow: Record<string, unknown>): Product {
       ? Math.round(Number(stockCandidate))
       : undefined;
 
-  const primaryUrl = String(
+  const rawPrimaryUrl = String(
     data.imageUrl ?? data.image_url ?? data.image ?? ''
   ).trim();
-  const rawGallery = parseImageUrlsField(
+  const primaryUrl = rawPrimaryUrl.startsWith(VIDEO_STORAGE_PREFIX)
+    ? ''
+    : rawPrimaryUrl;
+  const rawGalleryAll = parseImageUrlsField(
     data.imageUrls ?? data.image_urls ?? data.images
   );
-  const parsedGallery = normalizeImageUrls(primaryUrl, rawGallery);
+  const videoEntryInGallery = rawGalleryAll.find((u) =>
+    u.startsWith(VIDEO_STORAGE_PREFIX)
+  );
+  const extractedVideoFromGallery = videoEntryInGallery
+    ? videoEntryInGallery.slice(VIDEO_STORAGE_PREFIX.length).trim()
+    : '';
+  const rawGalleryImagesOnly = rawGalleryAll.filter(
+    (u) => !u.startsWith(VIDEO_STORAGE_PREFIX)
+  );
+  const parsedGallery = normalizeImageUrls(primaryUrl, rawGalleryImagesOnly);
+  const resolvedVideoUrl = String(
+    data.videoUrl ??
+      data.video_url ??
+      extractedVideoFromGallery ??
+      metaFallback.videoUrl ??
+      ''
+  ).trim();
+
   const dbReviews = parseProductReviews(data.reviews);
   const reviews =
     dbReviews.length > 0 ? dbReviews : metaFallback.reviews ?? [];
@@ -763,6 +886,7 @@ function mapProductRow(rawRow: Record<string, unknown>): Product {
     description: String(data.description ?? ''),
     imageUrl: parsedGallery[0] || primaryUrl,
     imageUrls: parsedGallery.length > 0 ? parsedGallery : undefined,
+    videoUrl: resolvedVideoUrl || undefined,
     inStock: resolvedInStock,
     stockQty: rawStockQty,
     featured: resolvedFeatured,
@@ -776,6 +900,9 @@ function buildProductPayloads(
   sanitized: ReturnType<typeof sanitizeProductInput>
 ): Record<string, unknown>[] {
   const resolvedUuid = deterministicUuidFromKey(id);
+  const supabaseImagesWithVideo = sanitized.videoUrl
+    ? [...sanitized.imageUrls, `${VIDEO_STORAGE_PREFIX}${sanitized.videoUrl}`]
+    : sanitized.imageUrls;
 
   // Matches exact public.products table columns in Supabase:
   // id (uuid), name, price, old_price, category, description, image_url, images, stock, is_active
@@ -787,7 +914,7 @@ function buildProductPayloads(
     category: sanitized.category,
     description: sanitized.description,
     image_url: sanitized.imageUrl,
-    images: sanitized.imageUrls,
+    images: supabaseImagesWithVideo,
     stock: sanitized.stockQty ?? (sanitized.inStock ? 15 : 0),
     is_active: sanitized.inStock,
   };
@@ -803,6 +930,7 @@ function buildProductPayloads(
     description: sanitized.description,
     image_url: sanitized.imageUrl,
     image_urls: sanitized.imageUrls,
+    video_url: sanitized.videoUrl,
     in_stock: sanitized.inStock,
     stock_qty: sanitized.stockQty,
     featured: sanitized.featured,
@@ -820,6 +948,7 @@ function buildProductPayloads(
     description: sanitized.description,
     imageUrl: sanitized.imageUrl,
     imageUrls: sanitized.imageUrls,
+    videoUrl: sanitized.videoUrl,
     inStock: sanitized.inStock,
     stockQty: sanitized.stockQty,
     featured: sanitized.featured,
@@ -973,55 +1102,277 @@ async function adaptiveWriteRow(
   throw lastError ?? new Error(`Failed to write to ${table}.`);
 }
 
-/* ======================== CACHE-FIRST PRODUCTS & MIGRATION ======================== */
+/* ======================== CACHE-FIRST PRODUCTS & REAL PRODUCT RECOVERY ======================== */
 
-export function getSourceProductsForMigration(): Product[] {
-  const localOverride = getLocalCatalogOverride();
-  const legacyCached = readCacheEnvelopeData<Product[]>(PRODUCTS_CACHE_KEY);
+const PURGE_FAKE_FLAG_KEY = 'git_varieties_purged_fake_samples_v1';
 
-  const primarySource =
-    localOverride && localOverride.length > 0
-      ? localOverride
-      : legacyCached && legacyCached.length > 0
-      ? legacyCached
-      : [];
+function looksLikeRawProductRecord(raw: unknown): raw is Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const rec = raw as Record<string, unknown>;
+  const name = String(rec.name ?? rec.title ?? '').trim();
+  if (name.length < 2) return false;
+  const price = Number(rec.priceNgn ?? rec.price_ngn ?? rec.price ?? 0);
+  if (!Number.isFinite(price) || price <= 0) return false;
+  const img = String(rec.imageUrl ?? rec.image_url ?? rec.image ?? '').trim();
+  const imgs = Array.isArray(rec.imageUrls ?? rec.image_urls ?? rec.images)
+    ? ((rec.imageUrls ?? rec.image_urls ?? rec.images) as unknown[])
+    : [];
+  return img.length > 0 || imgs.length > 0 || typeof rec.category === 'string';
+}
 
-  if (primarySource.length === 0) {
-    return INITIAL_PRODUCTS;
+function extractRealProductsFromUnknown(raw: unknown): Product[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (raw && typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    if (Array.isArray(rec.data)) list = rec.data;
+    else if (Array.isArray(rec.products)) list = rec.products;
+    else if (Array.isArray(rec.items)) list = rec.items;
+    else if (looksLikeRawProductRecord(rec)) list = [rec];
   }
 
-  const seenIds = new Set(primarySource.map((p) => p.id));
-  const seenNames = new Set(
-    primarySource.map((p) => p.name.trim().toLowerCase())
-  );
-  const missingStarter = INITIAL_PRODUCTS.filter(
-    (item) =>
-      !seenIds.has(item.id) && !seenNames.has(item.name.trim().toLowerCase())
-  );
+  const real: Product[] = [];
+  for (const entry of list) {
+    if (!looksLikeRawProductRecord(entry)) continue;
+    const mapped = mapProductRow(entry);
+    if (!mapped.name || !mapped.imageUrl) continue;
+    if (isFakeStarterProduct(mapped)) continue;
+    real.push(mapped);
+  }
+  return real;
+}
 
-  return [...primarySource, ...missingStarter];
+export function purgeFakeStarterProductsFromLocalStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const ls = window.localStorage;
+    const localOverride = getLocalCatalogOverride();
+    if (localOverride && localOverride.some((p) => isFakeStarterProduct(p))) {
+      saveLocalCatalogOverride(
+        localOverride.filter((p) => !isFakeStarterProduct(p))
+      );
+    }
+
+    const legacyCached = readCacheEnvelopeData<Product[]>(PRODUCTS_CACHE_KEY);
+    if (legacyCached && legacyCached.some((p) => isFakeStarterProduct(p))) {
+      writeCacheEnvelopeData(
+        PRODUCTS_CACHE_KEY,
+        legacyCached.filter((p) => !isFakeStarterProduct(p))
+      );
+    }
+
+    const savedRaw = ls.getItem(LOCAL_SAVED_KEY);
+    if (savedRaw) {
+      const parsed = JSON.parse(savedRaw);
+      if (Array.isArray(parsed)) {
+        const cleanedSaved = parsed.filter(
+          (item: { productId?: string; name?: string }) =>
+            !isFakeStarterProduct({
+              id: item.productId,
+              name: item.name,
+            })
+        );
+        if (cleanedSaved.length !== parsed.length) {
+          ls.setItem(LOCAL_SAVED_KEY, JSON.stringify(cleanedSaved));
+        }
+      }
+    }
+
+    ls.setItem(PURGE_FAKE_FLAG_KEY, '1');
+  } catch {
+    // Ignore storage quota / parse errors
+  }
+}
+
+export function recoverRealCachedProductsFromLocalStorage(): Product[] {
+  purgeFakeStarterProductsFromLocalStorage();
+  if (typeof window === 'undefined') return [];
+
+  const candidates: Product[] = [];
+  const skipKeyPattern =
+    /orders|cart|categories|settings|profiles|accounts|session|reviews|banners|pages|blog|seen_order|supabase|sb-/i;
+
+  // Priority keys from current & earlier Firestore cache versions
+  const priorityKeys = [
+    'git_varieties_local_products',
+    PRODUCTS_CACHE_KEY,
+    'git_varieties_fs_cache_v1_products',
+    'git_varieties_products_backup',
+  ];
+
+  const scannedKeys = new Set<string>();
+  const tryScanKey = (key: string) => {
+    if (scannedKeys.has(key) || skipKeyPattern.test(key)) return;
+    scannedKeys.add(key);
+    try {
+      const rawText = window.localStorage.getItem(key);
+      if (!rawText || rawText.length < 4 || rawText[0] === '1') return;
+      if (rawText[0] !== '[' && rawText[0] !== '{') return;
+      const parsed = JSON.parse(rawText);
+      const found = extractRealProductsFromUnknown(parsed);
+      if (found.length > 0) {
+        candidates.push(...found);
+      }
+    } catch {
+      // Skip non-JSON or unrelated keys
+    }
+  };
+
+  for (const key of priorityKeys) {
+    tryScanKey(key);
+  }
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key) tryScanKey(key);
+    }
+  } catch {
+    // Ignore enumeration issues
+  }
+
+  const deduped = new Map<string, Product>();
+  for (const prod of candidates) {
+    if (isFakeStarterProduct(prod)) continue;
+    const key = prod.name.trim().toLowerCase();
+    if (!deduped.has(key)) {
+      deduped.set(key, prod);
+    }
+  }
+  return Array.from(deduped.values());
+}
+
+async function scanIndexedDbForRealProducts(): Promise<Product[]> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return [];
+  const found: Product[] = [];
+  const idb = window.indexedDB as IDBFactory & {
+    databases?: () => Promise<Array<{ name?: string }>>;
+  };
+  if (typeof idb.databases !== 'function') return [];
+
+  try {
+    const dbs = await Promise.race([
+      idb.databases(),
+      new Promise<Array<{ name?: string }>>((resolve) =>
+        window.setTimeout(() => resolve([]), 1200)
+      ),
+    ]);
+    for (const dbInfo of dbs) {
+      const dbName = dbInfo.name;
+      if (!dbName || /supabase/i.test(dbName)) continue;
+      await new Promise<void>((resolve) => {
+        let finished = false;
+        const done = () => {
+          if (!finished) {
+            finished = true;
+            resolve();
+          }
+        };
+        const timer = window.setTimeout(done, 1000);
+        try {
+          const req = window.indexedDB.open(dbName);
+          req.onerror = () => {
+            window.clearTimeout(timer);
+            done();
+          };
+          req.onsuccess = () => {
+            try {
+              const db = req.result;
+              const storeNames = Array.from(db.objectStoreNames).filter(
+                (name) => !/supabase/i.test(name)
+              );
+              if (storeNames.length === 0) {
+                db.close();
+                window.clearTimeout(timer);
+                done();
+                return;
+              }
+              const tx = db.transaction(storeNames, 'readonly');
+              tx.oncomplete = () => {
+                db.close();
+                window.clearTimeout(timer);
+                done();
+              };
+              tx.onerror = () => {
+                db.close();
+                window.clearTimeout(timer);
+                done();
+              };
+              for (const sName of storeNames) {
+                try {
+                  const getAllReq = tx.objectStore(sName).getAll();
+                  getAllReq.onsuccess = () => {
+                    const vals = Array.isArray(getAllReq.result)
+                      ? getAllReq.result
+                      : [];
+                    for (const val of vals) {
+                      const extracted = extractRealProductsFromUnknown(val);
+                      if (extracted.length > 0) {
+                        found.push(...extracted);
+                      }
+                    }
+                  };
+                } catch {
+                  // Ignore inaccessible object store
+                }
+              }
+            } catch {
+              window.clearTimeout(timer);
+              done();
+            }
+          };
+        } catch {
+          window.clearTimeout(timer);
+          done();
+        }
+      });
+    }
+  } catch {
+    return [];
+  }
+
+  const deduped = new Map<string, Product>();
+  for (const prod of found) {
+    if (isFakeStarterProduct(prod)) continue;
+    const key = prod.name.trim().toLowerCase();
+    if (!deduped.has(key)) {
+      deduped.set(key, prod);
+    }
+  }
+  return Array.from(deduped.values());
+}
+
+export function getSourceProductsForMigration(): Product[] {
+  return recoverRealCachedProductsFromLocalStorage();
 }
 
 export function getCachedCatalogProductsImmediate(): Product[] {
-  return getSourceProductsForMigration();
+  return recoverRealCachedProductsFromLocalStorage();
 }
 
 function persistProductsToLocalCache(products: Product[]): void {
-  writeCacheEnvelopeData(PRODUCTS_CACHE_KEY, products);
-  saveLocalCatalogOverride(products);
+  const realOnly = products.filter((p) => !isFakeStarterProduct(p));
+  writeCacheEnvelopeData(PRODUCTS_CACHE_KEY, realOnly);
+  saveLocalCatalogOverride(realOnly);
 }
 
 export async function migrateCachedProductsToSupabase(
   explicitSource?: Product[]
 ): Promise<{ migratedCount: number; products: Product[] }> {
-  const cachedSource = getSourceProductsForMigration();
+  const cachedSource = recoverRealCachedProductsFromLocalStorage();
+  const idbSource = await scanIndexedDbForRealProducts();
   const sourceMap = new Map<string, Product>();
-  for (const item of cachedSource) {
-    sourceMap.set(item.name.trim().toLowerCase(), item);
+
+  for (const item of [...idbSource, ...cachedSource]) {
+    if (!isFakeStarterProduct(item)) {
+      sourceMap.set(item.name.trim().toLowerCase(), item);
+    }
   }
   if (explicitSource && explicitSource.length > 0) {
     for (const item of explicitSource) {
-      sourceMap.set(item.name.trim().toLowerCase(), item);
+      if (!isFakeStarterProduct(item)) {
+        sourceMap.set(item.name.trim().toLowerCase(), item);
+      }
     }
   }
   const source = Array.from(sourceMap.values());
@@ -1044,10 +1395,32 @@ export async function migrateCachedProductsToSupabase(
   const existingMapped = ((existingData ?? []) as Record<string, unknown>[]).map(
     mapProductRow
   );
-  const existingById = new Map(existingMapped.map((p) => [p.id, p]));
+
+  // Purge any leftover fake sample rows in Supabase products table immediately
+  const fakeIdsInDb = existingMapped
+    .filter((p) => isFakeStarterProduct(p))
+    .map((p) => p.id);
+  if (fakeIdsInDb.length > 0) {
+    await supabase.from('products').delete().in('id', fakeIdsInDb);
+  }
+
+  const realExisting = existingMapped.filter((p) => !isFakeStarterProduct(p));
+  const existingById = new Map(realExisting.map((p) => [p.id, p]));
   const existingByName = new Map(
-    existingMapped.map((p) => [p.name.trim().toLowerCase(), p])
+    realExisting.map((p) => [p.name.trim().toLowerCase(), p])
   );
+
+  if (source.length === 0) {
+    // Keep any real products already in Supabase; if 0 exist, leave table EMPTY
+    persistProductsToLocalCache(realExisting);
+    emitSyncStatus({
+      permissionDenied: false,
+      lastError: null,
+      tablesChecked: true,
+      productCount: realExisting.length,
+    });
+    return { migratedCount: 0, products: realExisting };
+  }
 
   const migrated: Product[] = [];
   for (const item of source) {
@@ -1061,6 +1434,7 @@ export async function migrateCachedProductsToSupabase(
       description: item.description,
       imageUrl: item.imageUrl,
       imageUrls: item.imageUrls,
+      videoUrl: item.videoUrl ?? null,
       inStock: item.inStock,
       stockQty: item.stockQty ?? null,
       featured: item.featured,
@@ -1077,9 +1451,10 @@ export async function migrateCachedProductsToSupabase(
     saveProductMetaEntry(targetId, sanitized.name, {
       subCategory: sanitized.subCategory ?? undefined,
       sizes: sanitized.sizes ?? undefined,
+      videoUrl: sanitized.videoUrl ?? undefined,
       featured: sanitized.featured,
       reviews: item.reviews,
-      isStarterPlaceholder: item.isStarterPlaceholder,
+      isStarterPlaceholder: false,
     });
 
     const payloads = buildProductPayloads(targetId, sanitized);
@@ -1116,14 +1491,9 @@ export async function migrateCachedProductsToSupabase(
 }
 
 export async function fetchCatalogProducts(
-  forceRefresh = false
+  _forceRefresh = false
 ): Promise<Product[]> {
-  if (!forceRefresh) {
-    const cached = readCacheEnvelopeData<Product[]>(PRODUCTS_CACHE_KEY);
-    if (cached && cached.length > 0) {
-      // Caller can still pass forceRefresh=true on initial background sync once
-    }
-  }
+  purgeFakeStarterProductsFromLocalStorage();
 
   const { data, error } = await supabase.from('products').select('*');
   if (error) {
@@ -1137,28 +1507,48 @@ export async function fetchCatalogProducts(
   }
 
   const rows = (data ?? []) as Record<string, unknown>[];
-  if (rows.length === 0) {
-    const source = getSourceProductsForMigration();
-    const alreadyMigrated =
-      typeof window !== 'undefined' &&
-      window.localStorage.getItem(MIGRATION_FLAG_KEY) === '1';
+  const mappedAll = rows.map(mapProductRow);
 
-    if (!alreadyMigrated && source.length > 0) {
+  // Immediately delete any leftover fake/sample rows found in Supabase
+  const fakeIds = mappedAll
+    .filter((p) => isFakeStarterProduct(p))
+    .map((p) => p.id);
+  if (fakeIds.length > 0) {
+    void supabase.from('products').delete().in('id', fakeIds);
+  }
+
+  const realRows = mappedAll.filter((p) => !isFakeStarterProduct(p));
+
+  if (realRows.length === 0) {
+    const localReal = recoverRealCachedProductsFromLocalStorage();
+    const idbReal = await scanIndexedDbForRealProducts();
+    const combinedMap = new Map<string, Product>();
+    for (const p of [...idbReal, ...localReal]) {
+      if (!isFakeStarterProduct(p)) {
+        combinedMap.set(p.name.trim().toLowerCase(), p);
+      }
+    }
+    const recoveredReal = Array.from(combinedMap.values());
+
+    if (recoveredReal.length > 0) {
       try {
-        const res = await migrateCachedProductsToSupabase(source);
+        const res = await migrateCachedProductsToSupabase(recoveredReal);
         return res.products;
       } catch (migErr) {
         emitSyncStatus({
           permissionDenied: isPermissionDeniedError(migErr),
           lastError: formatSupabaseError(
             migErr,
-            'Could not migrate cached products to Supabase.'
+            'Could not restore cached products to Supabase.'
           ),
           tablesChecked: true,
         });
-        return source;
+        return recoveredReal;
       }
     }
+
+    // Leave products table EMPTY (0 products) - NEVER insert sample products
+    persistProductsToLocalCache([]);
     emitSyncStatus({
       permissionDenied: false,
       lastError: null,
@@ -1168,15 +1558,14 @@ export async function fetchCatalogProducts(
     return [];
   }
 
-  const mapped = rows.map(mapProductRow);
-  persistProductsToLocalCache(mapped);
+  persistProductsToLocalCache(realRows);
   emitSyncStatus({
     permissionDenied: false,
     lastError: null,
     tablesChecked: true,
-    productCount: mapped.length,
+    productCount: realRows.length,
   });
-  return mapped;
+  return realRows;
 }
 
 export async function addProductReviewInStore(
@@ -1235,6 +1624,7 @@ export async function createProductInStore(input: ProductInput): Promise<Product
   saveProductMetaEntry(uuidId, sanitized.name, {
     subCategory: sanitized.subCategory ?? undefined,
     sizes: sanitized.sizes ?? undefined,
+    videoUrl: sanitized.videoUrl ?? undefined,
     featured: sanitized.featured,
   });
 
@@ -1253,6 +1643,7 @@ export async function createProductInStore(input: ProductInput): Promise<Product
         description: sanitized.description,
         imageUrl: sanitized.imageUrl,
         imageUrls: sanitized.imageUrls,
+        videoUrl: sanitized.videoUrl ?? undefined,
         inStock: sanitized.inStock,
         stockQty: sanitized.stockQty ?? undefined,
         featured: sanitized.featured,
@@ -1277,6 +1668,7 @@ export async function updateProductInStore(
   saveProductMetaEntry(uuidId, sanitized.name, {
     subCategory: sanitized.subCategory ?? undefined,
     sizes: sanitized.sizes ?? undefined,
+    videoUrl: sanitized.videoUrl ?? undefined,
     featured: sanitized.featured,
   });
 
@@ -1296,6 +1688,7 @@ export async function updateProductInStore(
         description: sanitized.description,
         imageUrl: sanitized.imageUrl,
         imageUrls: sanitized.imageUrls,
+        videoUrl: sanitized.videoUrl ?? undefined,
         inStock: sanitized.inStock,
         stockQty: sanitized.stockQty ?? undefined,
         featured: sanitized.featured,

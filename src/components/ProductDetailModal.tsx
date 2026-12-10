@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { MessageCircle, Share2, ShoppingBag, Sparkles, Star, X } from 'lucide-react';
+import { MessageCircle, Play, Share2, ShoppingBag, Sparkles, Star, X } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
 import { buildAskQuestionWhatsAppUrl } from '../lib/productShare';
+import { parseProductVideo } from '../lib/videoUtils';
 import { type Product, type StoreSettings } from '../types';
 
 interface ProductDetailModalProps {
@@ -28,6 +29,11 @@ export function ProductDetailModal({
 }: ProductDetailModalProps) {
   const [imgError, setImgError] = useState(false);
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
+  const parsedVideo = parseProductVideo(product?.videoUrl);
+  const [mediaView, setMediaView] = useState<'video' | 'image'>(
+    parsedVideo ? 'video' : 'image'
+  );
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
   const [author, setAuthor] = useState(defaultAuthorName);
@@ -39,13 +45,15 @@ export function ProductDetailModal({
   useEffect(() => {
     setImgError(false);
     setSelectedImageIdx(0);
+    setMediaView(product?.videoUrl ? 'video' : 'image');
+    setIsVideoPlaying(false);
     setRating(5);
     setHoverRating(0);
     setAuthor(defaultAuthorName);
     setComment('');
     setReviewError(null);
     setReviewSuccess(null);
-  }, [product?.id, defaultAuthorName]);
+  }, [product?.id, product?.videoUrl, defaultAuthorName]);
 
   if (!product) return null;
 
@@ -59,6 +67,8 @@ export function ProductDetailModal({
   const safeImageIdx =
     selectedImageIdx < galleryImages.length ? selectedImageIdx : 0;
   const activeImageUrl = galleryImages[safeImageIdx] || '';
+  const showingVideo = Boolean(parsedVideo) && mediaView === 'video';
+  const showMediaStrip = Boolean(parsedVideo) || galleryImages.length > 1;
 
   const reviews = product.reviews ?? [];
   const averageRating =
@@ -111,10 +121,66 @@ export function ProductDetailModal({
         </button>
 
         <div className="grid grid-cols-1 md:grid-cols-2">
-          {/* Left: Product Image & Thumbnails */}
+          {/* Left: Product Video (Optional) + Image & Thumbnails */}
           <div className="bg-[#F4EFF8] flex flex-col">
-            <div className="aspect-[4/3] md:flex-1 md:min-h-[300px] w-full overflow-hidden">
-              {!imgError && activeImageUrl ? (
+            <div className="relative aspect-[4/3] md:flex-1 md:min-h-[300px] w-full overflow-hidden">
+              {showingVideo && parsedVideo ? (
+                isVideoPlaying ? (
+                  parsedVideo.isDirectVideo ? (
+                    <video
+                      src={parsedVideo.embedUrl}
+                      poster={galleryImages[0] || undefined}
+                      controls
+                      autoPlay
+                      playsInline
+                      className="w-full h-full object-contain bg-black"
+                    />
+                  ) : (
+                    <iframe
+                      src={parsedVideo.embedUrl}
+                      title={`${product.name} video`}
+                      className="w-full h-full border-0 bg-black"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowFullScreen
+                    />
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsVideoPlaying(true)}
+                    aria-label={`Play video for ${product.name}`}
+                    className="relative w-full h-full block group cursor-pointer bg-[#1E122B]"
+                  >
+                    {parsedVideo.isDirectVideo ? (
+                      <video
+                        src={parsedVideo.embedUrl}
+                        poster={galleryImages[0] || undefined}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-cover opacity-90"
+                      />
+                    ) : galleryImages[0] ? (
+                      <img
+                        src={galleryImages[0]}
+                        alt={`${product.name} video preview`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover opacity-90"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-[#2B124C] to-[#1E122B]" />
+                    )}
+                    <div className="absolute inset-0 bg-[#1E122B]/30 group-hover:bg-[#1E122B]/40 transition-colors flex flex-col items-center justify-center gap-2">
+                      <span className="w-12 h-12 rounded-full bg-[#5B21B6]/95 border-2 border-[#C9972C] text-white inline-flex items-center justify-center shadow-lg transition-transform group-hover:scale-105">
+                        <Play className="w-5 h-5 fill-white text-white ml-0.5" aria-hidden="true" />
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded bg-[#1E122B]/80 text-white text-xs font-semibold">
+                        Tap to Play Video
+                      </span>
+                    </div>
+                  </button>
+                )
+              ) : !imgError && activeImageUrl ? (
                 <img
                   src={activeImageUrl}
                   alt={product.name}
@@ -132,19 +198,51 @@ export function ProductDetailModal({
               )}
             </div>
 
-            {galleryImages.length > 1 && (
+            {showMediaStrip && (
               <div
                 className="flex items-center gap-2 p-3 bg-white border-t border-[#E8DFF0] overflow-x-auto"
                 role="group"
-                aria-label="Product picture thumbnails"
+                aria-label="Product video and picture thumbnails"
               >
+                {parsedVideo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMediaView('video');
+                    }}
+                    aria-label={`View video of ${product.name}`}
+                    aria-pressed={showingVideo}
+                    className={`relative w-14 h-14 shrink-0 rounded-lg overflow-hidden border-2 transition-all cursor-pointer bg-[#1E122B] ${
+                      showingVideo
+                        ? 'border-[#5B21B6] ring-2 ring-[#C9972C]/70'
+                        : 'border-[#E2D6EE] opacity-85 hover:opacity-100 hover:border-[#5B21B6]'
+                    }`}
+                  >
+                    {galleryImages[0] && (
+                      <img
+                        src={galleryImages[0]}
+                        alt={`${product.name} video thumbnail`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover opacity-70"
+                      />
+                    )}
+                    <span className="absolute inset-0 flex items-center justify-center bg-[#1E122B]/35">
+                      <span className="w-6 h-6 rounded-full bg-[#5B21B6] border border-[#C9972C] text-white inline-flex items-center justify-center">
+                        <Play className="w-3 h-3 fill-white text-white ml-0.5" aria-hidden="true" />
+                      </span>
+                    </span>
+                  </button>
+                )}
+
                 {galleryImages.map((imgSrc, idx) => {
-                  const isActive = idx === safeImageIdx;
+                  const isActive = !showingVideo && idx === safeImageIdx;
                   return (
                     <button
                       key={`${product.id}-thumb-${idx}`}
                       type="button"
                       onClick={() => {
+                        setMediaView('image');
+                        setIsVideoPlaying(false);
                         setSelectedImageIdx(idx);
                         setImgError(false);
                       }}
