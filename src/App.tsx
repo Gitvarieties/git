@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import { BellRing, Lock, X } from 'lucide-react';
 import { AboutPage } from './components/AboutPage';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -30,19 +29,20 @@ import { type BlogPost } from './data/blogPosts';
 import { formatNaira, INITIAL_PRODUCTS } from './data/initialProducts';
 import {
   addProductReviewInStore,
-  auth,
-  clearQuotaCooldown,
   fetchCatalogProducts,
   fetchSavedItems,
   fetchStoreCategories,
   fetchStoreSettings,
   generateSafeId,
+  getCachedCatalogProductsImmediate,
+  getCurrentStoreUser,
+  onAuthStateChange,
   removeProductFromWishlist,
   saveProductToWishlist,
   signOutAdmin,
   subscribeToAdminOrders,
-  testConnection,
-} from './lib/firebase';
+  type StoreUser,
+} from './lib/storeService';
 import {
   getAllLocalOrders,
   getLocalCatalogOverride,
@@ -285,19 +285,21 @@ function StorefrontApp() {
     useState<BeautySubCategory>('All Beauty');
 
   const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<StoreUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [accessDeniedMsg, setAccessDeniedMsg] = useState<string | null>(null);
   const [isGuest, setIsGuest] = useState(false);
 
-  const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
+  const [cloudProducts, setCloudProducts] = useState<Product[]>(() =>
+    getCachedCatalogProductsImmediate()
+  );
   const [localProductsOverride, setLocalProductsOverride] = useState<Product[] | null>(
     () => getLocalCatalogOverride()
   );
   const [localReviewsMap, setLocalReviewsMap] = useState<
     Record<string, ProductReview[]>
   >(() => loadLocalReviewsMap());
-  const [firestoreCategories, setFirestoreCategories] = useState<CategoryShowcaseItem[]>([]);
+  const [cloudCategories, setCloudCategories] = useState<CategoryShowcaseItem[]>([]);
   const [localCategoriesOverride, setLocalCategoriesOverride] = useState<
     CategoryShowcaseItem[] | null
   >(() => getLocalCategoriesOverride());
@@ -311,7 +313,7 @@ function StorefrontApp() {
   const [pagesContent, setPagesContent] = useState<PagesContentConfig>(() =>
     loadPagesContent()
   );
-  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogLoading, setCatalogLoading] = useState(false);
 
   const [savedItems, setSavedItems] = useState<SavedItem[]>(() => {
     try {
@@ -423,7 +425,7 @@ function StorefrontApp() {
     window.addEventListener('storage', onStorage);
 
     let unsubscribeCloud: (() => void) | undefined;
-    if (user?.emailVerified && activePage !== 'admin') {
+    if (isAdmin && activePage !== 'admin') {
       unsubscribeCloud = subscribeToAdminOrders(
         (cloudOrders) => {
           computeMergedAndNotify(cloudOrders, true);
@@ -439,10 +441,9 @@ function StorefrontApp() {
       window.removeEventListener('storage', onStorage);
       unsubscribeCloud?.();
     };
-  }, [isAdmin, user?.emailVerified, activePage]);
+  }, [isAdmin, activePage]);
 
   const refreshStoreData = async (forceRefresh = false) => {
-    setCatalogLoading(true);
     try {
       const [productsRes, catsRes, settingsRes] = await Promise.allSettled([
         fetchCatalogProducts(forceRefresh),
@@ -450,14 +451,15 @@ function StorefrontApp() {
         fetchStoreSettings(forceRefresh),
       ]);
       if (productsRes.status === 'fulfilled' && productsRes.value.length > 0) {
-        setFirestoreProducts(productsRes.value);
+        setCloudProducts(productsRes.value);
+        setLocalProductsOverride(productsRes.value);
       } else if (productsRes.status === 'fulfilled' && forceRefresh) {
-        setFirestoreProducts(productsRes.value);
+        setCloudProducts(productsRes.value);
       }
       if (catsRes.status === 'fulfilled' && catsRes.value.length > 0) {
-        setFirestoreCategories(catsRes.value);
+        setCloudCategories(catsRes.value);
       } else if (catsRes.status === 'fulfilled' && forceRefresh) {
-        setFirestoreCategories(catsRes.value);
+        setCloudCategories(catsRes.value);
       }
       if (settingsRes.status === 'fulfilled' && settingsRes.value) {
         setStoreSettings(settingsRes.value);
@@ -468,22 +470,20 @@ function StorefrontApp() {
   };
 
   useEffect(() => {
-    signOutLocalAccount();
-    void testConnection();
-    void refreshStoreData();
+    void refreshStoreData(true);
 
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
+    const unsubscribe = onAuthStateChange((storeUser) => {
+      setUser(storeUser);
       if (
-        firebaseUser?.email &&
-        firebaseUser.email.toLowerCase().trim() === ADMIN_EMAIL
+        storeUser?.email &&
+        storeUser.email.toLowerCase().trim() === ADMIN_EMAIL
       ) {
         setIsAdmin(true);
       } else {
         setIsAdmin(false);
       }
       setAuthReady(true);
-      if (firebaseUser) {
+      if (storeUser) {
         setIsGuest(false);
       }
     });
@@ -651,12 +651,12 @@ function StorefrontApp() {
   }, [cartItems]);
 
   const usingStarterCatalog =
-    firestoreProducts.length === 0 &&
+    cloudProducts.length === 0 &&
     (!localProductsOverride || localProductsOverride.length === 0);
 
   const baseProducts =
-    firestoreProducts.length > 0
-      ? firestoreProducts
+    cloudProducts.length > 0
+      ? cloudProducts
       : localProductsOverride && localProductsOverride.length > 0
       ? localProductsOverride
       : INITIAL_PRODUCTS;
@@ -752,13 +752,13 @@ function StorefrontApp() {
   );
 
   const usingDefaultCategories =
-    firestoreCategories.length === 0 &&
+    cloudCategories.length === 0 &&
     (!localCategoriesOverride || localCategoriesOverride.length === 0);
 
   const activeCategories: CategoryShowcaseItem[] = useMemo(() => {
     const base =
-      firestoreCategories.length > 0
-        ? firestoreCategories
+      cloudCategories.length > 0
+        ? cloudCategories
         : localCategoriesOverride && localCategoriesOverride.length > 0
         ? localCategoriesOverride
         : DEFAULT_CATEGORY_SHOWCASE;
@@ -778,7 +778,7 @@ function StorefrontApp() {
       ...missingDefaults,
       ...base.slice(andMuchMoreIdx),
     ];
-  }, [firestoreCategories, localCategoriesOverride]);
+  }, [cloudCategories, localCategoriesOverride]);
 
   const filterChipCategories = useMemo(() => {
     const list: string[] = activeCategories.map((c) => c.category);
@@ -929,15 +929,15 @@ function StorefrontApp() {
       createdAt: new Date().toISOString(),
     };
 
-    const existsInFirestore = firestoreProducts.some((p) => p.id === product.id);
-    if (existsInFirestore && user) {
+    const existsInCloud = cloudProducts.some((p) => p.id === product.id);
+    if (existsInCloud) {
       try {
         const updatedReviews = await addProductReviewInStore(
           product.id,
           reviewInput,
           product.reviews ?? []
         );
-        setFirestoreProducts((prev) =>
+        setCloudProducts((prev) =>
           prev.map((p) =>
             p.id === product.id ? { ...p, reviews: updatedReviews } : p
           )
@@ -1106,16 +1106,12 @@ function StorefrontApp() {
   };
 
   const handleProductsChanged = (nextProducts: Product[]) => {
-    if (isAdmin) {
-      setFirestoreProducts(nextProducts);
-    }
+    setCloudProducts(nextProducts);
     setLocalProductsOverride(nextProducts);
   };
 
   const handleCategoriesChanged = (nextCategories: CategoryShowcaseItem[]) => {
-    if (isAdmin) {
-      setFirestoreCategories(nextCategories);
-    }
+    setCloudCategories(nextCategories);
     setLocalCategoriesOverride(nextCategories);
   };
 
@@ -1192,10 +1188,7 @@ function StorefrontApp() {
             onBannersChanged={setBannersConfig}
             onBlogPostsChanged={setBlogPosts}
             onPagesContentChanged={setPagesContent}
-            onRefreshAll={() => {
-              clearQuotaCooldown();
-              return refreshStoreData(true);
-            }}
+            onRefreshAll={() => refreshStoreData(true)}
             onLogout={handleAdminLogout}
             onBackToStore={() => handleNavigate('home')}
             initialFocusOrderId={focusAdminOrderId}
@@ -1207,7 +1200,8 @@ function StorefrontApp() {
             onNavigateToSignUp={() => handleNavigate('signup')}
             onAuthSuccess={() => {
               setIsGuest(false);
-              const currentEmail = auth.currentUser?.email?.toLowerCase().trim() || '';
+              const currentEmail =
+                getCurrentStoreUser()?.email?.toLowerCase().trim() || '';
               setIsAdmin(currentEmail === ADMIN_EMAIL);
               window.history.pushState({}, '', '/');
               setActivePage('home');
@@ -1227,7 +1221,8 @@ function StorefrontApp() {
             onNavigateToSignIn={() => handleNavigate('signin')}
             onAuthSuccess={() => {
               setIsGuest(false);
-              const currentEmail = auth.currentUser?.email?.toLowerCase().trim() || '';
+              const currentEmail =
+                getCurrentStoreUser()?.email?.toLowerCase().trim() || '';
               setIsAdmin(currentEmail === ADMIN_EMAIL);
               window.history.pushState({}, '', '/');
               setActivePage('home');

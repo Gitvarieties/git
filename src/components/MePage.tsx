@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { type User } from 'firebase/auth';
 import {
   Check,
   Heart,
@@ -17,7 +16,8 @@ import {
   fetchUserProfile,
   saveUserProfile,
   signOutAdmin,
-} from '../lib/firebase';
+  type StoreUser,
+} from '../lib/storeService';
 import {
   DEFAULT_STORE_SETTINGS,
   type Order,
@@ -29,7 +29,7 @@ import {
 import { WhatsAppIcon } from './SocialIcons';
 
 interface MePageProps {
-  user: User | null;
+  user: StoreUser | null;
   authReady: boolean;
   isGuest: boolean;
   isAdmin?: boolean;
@@ -114,7 +114,7 @@ export function MePage({
     setOrdersLoading(true);
     void (async () => {
       try {
-        const list = await fetchUserOrders(user.uid);
+        const list = await fetchUserOrders(user.uid, user.email);
         if (!cancelled) setOrders(list);
       } catch {
         if (!cancelled) setOrders([]);

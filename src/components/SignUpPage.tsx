@@ -9,7 +9,10 @@ import {
   User as UserIcon,
   UserPlus,
 } from 'lucide-react';
-import { signInWithGoogleAccount, signUpWithEmailPassword } from '../lib/firebase';
+import {
+  signInWithGoogleAccount,
+  signUpWithEmailPassword,
+} from '../lib/storeService';
 import { DEFAULT_STORE_SETTINGS, type StoreSettings } from '../types';
 import { WhatsAppIcon } from './SocialIcons';
 

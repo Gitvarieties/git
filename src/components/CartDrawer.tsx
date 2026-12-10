@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
-import { submitCustomerOrder } from '../lib/firebase';
+import { submitCustomerOrder } from '../lib/storeService';
 import {
   broadcastNewOrderEvent,
   sendAdminOrderEmail,

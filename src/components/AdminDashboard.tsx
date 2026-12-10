@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { type User } from 'firebase/auth';
 import {
   AlertTriangle,
   ArrowRight,
@@ -9,6 +8,8 @@ import {
   BookOpen,
   Check,
   CheckCheck,
+  Copy,
+  Database,
   DollarSign,
   Download,
   Edit3,
@@ -18,7 +19,6 @@ import {
   Image as ImageIcon,
   Lock,
   LogOut,
-  Mail,
   Menu,
   Package,
   Plus,
@@ -40,32 +40,6 @@ import {
   BOUTIQUE_GALLERY_PRESETS,
   formatNaira,
 } from '../data/initialProducts';
-import {
-  auth,
-  clearQuotaCooldown,
-  createProductInStore,
-  deleteCategoryFromStore,
-  deleteProductFromStore,
-  fetchAllCustomersFromStore,
-  fetchAllOrders,
-  FIRESTORE_PRICING_URL,
-  FIRESTORE_QUOTA_EVENT,
-  FIRESTORE_QUOTA_UPGRADE_URL,
-  generateSafeId,
-  isQuotaCooldownActive,
-  markOrderSeenInStore,
-  renameCategoryInProductsInStore,
-  saveStoreSettingsToStore,
-  seedDefaultCategoriesToStore,
-  seedStarterCatalog,
-  sendVerificationToUser,
-  signInWithGoogleAccount,
-  subscribeToAdminOrders,
-  updateOrderStatusInStore,
-  updateProductInStore,
-  upsertCategoryInStore,
-  type ProductInput,
-} from '../lib/firebase';
 import { compressImageToDataUrl } from '../lib/imageUtils';
 import {
   getAllLocalOrders,
@@ -95,6 +69,28 @@ import {
   savePagesContent,
 } from '../lib/storeContent';
 import {
+  createProductInStore,
+  deleteCategoryFromStore,
+  deleteProductFromStore,
+  fetchAllCustomersFromStore,
+  fetchAllOrders,
+  generateSafeId,
+  getSupabaseSyncStatus,
+  markOrderSeenInStore,
+  migrateCachedProductsToSupabase,
+  renameCategoryInProductsInStore,
+  saveStoreSettingsToStore,
+  subscribeToAdminOrders,
+  SUPABASE_SQL_SETUP_SNIPPET,
+  SUPABASE_STATUS_EVENT,
+  updateOrderStatusInStore,
+  updateProductInStore,
+  upsertCategoryInStore,
+  type ProductInput,
+  type StoreUser,
+  type SupabaseSyncStatus,
+} from '../lib/storeService';
+import {
   ADMIN_EMAIL,
   BEAUTY_SUBCATEGORIES,
   FASHION_SUBCATEGORIES,
@@ -113,7 +109,7 @@ import {
 } from '../types';
 
 interface AdminDashboardProps {
-  user: User | null;
+  user: StoreUser | null;
   isAdmin: boolean;
   authReady: boolean;
   activeProducts: Product[];
@@ -457,31 +453,22 @@ export function AdminDashboard({
     isAdmin &&
     Boolean(user?.email && user.email.toLowerCase().trim() === ADMIN_EMAIL);
 
-  const [cloudVerified, setCloudVerified] = useState(
-    Boolean(user?.emailVerified)
+  const hasCloudAdminAccess = hasFrontendAdminAccess;
+
+  const [supabaseStatus, setSupabaseStatus] = useState<SupabaseSyncStatus>(() =>
+    getSupabaseSyncStatus()
   );
-  const [verifyingAction, setVerifyingAction] = useState(false);
-  const [verificationMsg, setVerificationMsg] = useState<string | null>(null);
-  const [verificationErr, setVerificationErr] = useState<string | null>(null);
+  const [migratingToSupabase, setMigratingToSupabase] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
 
   useEffect(() => {
-    setCloudVerified(Boolean(user?.emailVerified));
-  }, [user?.emailVerified, user?.uid]);
-
-  const hasCloudAdminAccess = hasFrontendAdminAccess && cloudVerified;
-
-  const [quotaNoticeActive, setQuotaNoticeActive] = useState<boolean>(() =>
-    isQuotaCooldownActive()
-  );
-
-  useEffect(() => {
-    const onQuotaEvent = (e: Event) => {
-      const detail = (e as CustomEvent<{ active?: boolean }>).detail;
-      setQuotaNoticeActive(detail?.active ?? isQuotaCooldownActive());
+    const onSupabaseStatus = (e: Event) => {
+      const detail = (e as CustomEvent<SupabaseSyncStatus>).detail;
+      setSupabaseStatus(detail ?? getSupabaseSyncStatus());
     };
-    window.addEventListener(FIRESTORE_QUOTA_EVENT, onQuotaEvent);
+    window.addEventListener(SUPABASE_STATUS_EVENT, onSupabaseStatus);
     return () => {
-      window.removeEventListener(FIRESTORE_QUOTA_EVENT, onQuotaEvent);
+      window.removeEventListener(SUPABASE_STATUS_EVENT, onSupabaseStatus);
     };
   }, []);
 
@@ -546,15 +533,14 @@ export function AdminDashboard({
           setCloudCustomers(customersRes.value);
         }
       } else {
-        // Real-time subscribeToAdminOrders already loads orders on mount; fetch only customers here to avoid double order reads
         const customersRes = await fetchAllCustomersFromStore(false);
         setCloudCustomers(customersRes);
       }
-      setQuotaNoticeActive(isQuotaCooldownActive());
+      setSupabaseStatus(getSupabaseSyncStatus());
     } catch {
       const localMerged = mergeOrdersWithLocalAndSeen([]);
       setOrders(localMerged);
-      setQuotaNoticeActive(isQuotaCooldownActive());
+      setSupabaseStatus(getSupabaseSyncStatus());
     } finally {
       setOrdersLoading(false);
       setCustomersLoading(false);
@@ -717,79 +703,37 @@ export function AdminDashboard({
     }
   }, [initialFocusOrderId, orders]);
 
-  const handleSendAdminVerificationEmail = async () => {
-    if (!user) return;
-    setVerifyingAction(true);
-    setVerificationMsg(null);
-    setVerificationErr(null);
+  const handleMigrateProductsToSupabase = async () => {
+    setMigratingToSupabase(true);
+    setProductError(null);
+    setProductMsg(null);
     try {
-      await sendVerificationToUser(user);
-      setVerificationMsg(
-        `Verification link sent to ${user.email}. Open the link in your inbox, then click "I've Verified — Refresh".`
+      const res = await migrateCachedProductsToSupabase(activeProducts);
+      onProductsChanged(res.products);
+      saveLocalCatalogOverride(res.products);
+      setProductMsg(
+        `Synced ${res.migratedCount} product(s) to Supabase successfully.`
       );
+      setSupabaseStatus(getSupabaseSyncStatus());
     } catch (err) {
-      setVerificationErr(
+      setSupabaseStatus(getSupabaseSyncStatus());
+      setProductError(
         err instanceof Error
           ? err.message
-          : 'Could not send verification email right now.'
+          : 'Could not sync products to Supabase. Check table permissions.'
       );
     } finally {
-      setVerifyingAction(false);
+      setMigratingToSupabase(false);
     }
   };
 
-  const handleRefreshEmailVerification = async () => {
-    const activeUser = auth.currentUser || user;
-    if (!activeUser) return;
-    setVerifyingAction(true);
-    setVerificationMsg(null);
-    setVerificationErr(null);
+  const handleCopySqlSnippet = () => {
     try {
-      await activeUser.reload();
-      await activeUser.getIdToken(true);
-      const nowVerified = Boolean(activeUser.emailVerified);
-      setCloudVerified(nowVerified);
-      if (nowVerified) {
-        setVerificationMsg('Admin email verified. Loading cloud orders and customers...');
-        await onRefreshAll();
-        await loadOrdersAndCustomers(true);
-      } else {
-        setVerificationErr(
-          'Email is not verified yet. Please click the verification link in your inbox or use Verify with Google.'
-        );
-      }
-    } catch (err) {
-      setVerificationErr(
-        err instanceof Error ? err.message : 'Unable to refresh verification status.'
-      );
-    } finally {
-      setVerifyingAction(false);
-    }
-  };
-
-  const handleVerifyWithGoogle = async () => {
-    setVerifyingAction(true);
-    setVerificationMsg(null);
-    setVerificationErr(null);
-    try {
-      const verifiedUser = await signInWithGoogleAccount();
-      const verifiedEmail = verifiedUser.email?.toLowerCase().trim() || '';
-      if (verifiedEmail === ADMIN_EMAIL && verifiedUser.emailVerified) {
-        setCloudVerified(true);
-        setVerificationMsg('Verified with Google. Syncing cloud orders and customers...');
-        await onRefreshAll();
-        await loadOrdersAndCustomers(true);
-      } else {
-        setVerificationErr(
-          `Please select the ${ADMIN_EMAIL} Google account to enable cloud sync.`
-        );
-      }
-    } catch (err) {
-      setVerificationErr(
-        err instanceof Error ? err.message : 'Google verification did not complete.'
-      );
-    } finally {
-      setVerifyingAction(false);
+      void navigator.clipboard?.writeText(SUPABASE_SQL_SETUP_SNIPPET);
+      setCopiedSql(true);
+      window.setTimeout(() => setCopiedSql(false), 2000);
+    } catch {
+      // Ignore clipboard failures
     }
   };
 
@@ -844,7 +788,7 @@ export function AdminDashboard({
         map.set(user.uid, {
           id: user.uid,
           name: user.displayName || 'Store Admin',
-          phone: user.phoneNumber || '09164030736',
+          phone: user.phone || '09164030736',
           email: adminEmailKey,
           totalOrders: 0,
           totalSpentNgn: 0,
@@ -1267,18 +1211,21 @@ export function AdminDashboard({
     try {
       if (editingId) {
         let updatedProduct: Product | null = null;
+        let cloudWarning: string | null = null;
         if (hasCloudAdminAccess) {
           try {
-            let currentList = activeProducts;
-            if (usingStarterCatalog) {
-              currentList = await seedStarterCatalog(activeProducts);
+            updatedProduct = await updateProductInStore(editingId, payload);
+          } catch (err) {
+            try {
+              updatedProduct = await createProductInStore(payload);
+            } catch (err2) {
+              cloudWarning =
+                err2 instanceof Error
+                  ? err2.message
+                  : err instanceof Error
+                  ? err.message
+                  : null;
             }
-            const existsInCloud = currentList.some((p) => p.id === editingId);
-            updatedProduct = existsInCloud
-              ? await updateProductInStore(editingId, payload)
-              : await createProductInStore(payload);
-          } catch {
-            // Graceful local fallback
           }
         }
         const finalProduct = updatedProduct ?? buildLocalProduct(editingId);
@@ -1287,26 +1234,33 @@ export function AdminDashboard({
         );
         onProductsChanged(next);
         saveLocalCatalogOverride(next);
-        setProductMsg(`Updated "${finalProduct.name}".`);
+        setProductMsg(
+          cloudWarning
+            ? `Updated "${finalProduct.name}" locally (Supabase sync pending: ${cloudWarning}).`
+            : `Updated "${finalProduct.name}" in Supabase & Storefront.`
+        );
       } else {
         let createdProduct: Product | null = null;
+        let cloudWarning: string | null = null;
         if (hasCloudAdminAccess) {
           try {
-            if (usingStarterCatalog) {
-              await seedStarterCatalog(activeProducts);
-            }
             createdProduct = await createProductInStore(payload);
-          } catch {
-            // Graceful local fallback
+          } catch (err) {
+            cloudWarning = err instanceof Error ? err.message : null;
           }
         }
         const finalProduct = createdProduct ?? buildLocalProduct();
         const next = [finalProduct, ...activeProducts];
         onProductsChanged(next);
         saveLocalCatalogOverride(next);
-        setProductMsg(`Added "${finalProduct.name}" to the store.`);
+        setProductMsg(
+          cloudWarning
+            ? `Added "${finalProduct.name}" locally (Supabase sync pending: ${cloudWarning}).`
+            : `Added "${finalProduct.name}" to Supabase & Storefront.`
+        );
       }
 
+      setSupabaseStatus(getSupabaseSyncStatus());
       setEditorOpen(false);
       setEditingId(null);
     } catch (err) {
@@ -1322,23 +1276,24 @@ export function AdminDashboard({
     setProductError(null);
     setProductMsg(null);
     try {
+      let cloudWarning: string | null = null;
       if (hasCloudAdminAccess) {
         try {
-          if (usingStarterCatalog) {
-            const remaining = activeProducts.filter((p) => p.id !== productId);
-            await seedStarterCatalog(remaining);
-          } else {
-            await deleteProductFromStore(productId);
-          }
-        } catch {
-          // Fallback to local override
+          await deleteProductFromStore(productId);
+        } catch (err) {
+          cloudWarning = err instanceof Error ? err.message : null;
         }
       }
       const next = activeProducts.filter((p) => p.id !== productId);
       onProductsChanged(next);
       saveLocalCatalogOverride(next);
       setConfirmDeleteId(null);
-      setProductMsg('Product removed from catalog.');
+      setSupabaseStatus(getSupabaseSyncStatus());
+      setProductMsg(
+        cloudWarning
+          ? `Product removed locally (Supabase sync pending: ${cloudWarning}).`
+          : 'Product removed from Supabase & Storefront.'
+      );
     } catch (err) {
       setProductError(
         err instanceof Error ? err.message : 'Failed to delete product.'
@@ -1424,13 +1379,6 @@ export function AdminDashboard({
     setCategoryMsg(null);
     try {
       let baseCats = categories;
-      if (hasCloudAdminAccess && usingDefaultCategories) {
-        try {
-          baseCats = await seedDefaultCategoriesToStore(categories);
-        } catch {
-          baseCats = categories;
-        }
-      }
       const newItem: CategoryShowcaseItem = {
         id: generateSafeId('cat'),
         category: trimmed,
@@ -1482,14 +1430,7 @@ export function AdminDashboard({
     setCategoryError(null);
     setCategoryMsg(null);
     try {
-      let baseCats = categories;
-      if (hasCloudAdminAccess && usingDefaultCategories) {
-        try {
-          baseCats = await seedDefaultCategoriesToStore(categories);
-        } catch {
-          baseCats = categories;
-        }
-      }
+      const baseCats = categories;
       const targetKey = originalCat.id || originalCat.category;
       const targetCat =
         baseCats.find((c) => (c.id || c.category) === targetKey) || originalCat;
@@ -2172,8 +2113,6 @@ export function AdminDashboard({
               <button
                 type="button"
                 onClick={() => {
-                  clearQuotaCooldown();
-                  setQuotaNoticeActive(false);
                   void onRefreshAll();
                   void loadOrdersAndCustomers(undefined, true);
                 }}
@@ -2187,89 +2126,62 @@ export function AdminDashboard({
             </div>
           </div>
 
-          {quotaNoticeActive && (
-            <div className="bg-[#FFFBEB] border border-[#F3DC96] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <p className="text-xs sm:text-sm font-semibold text-[#7C560A] inline-flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>
-                    Firestore free-tier daily read limit reached — using cached local store data
-                  </span>
-                </p>
-                <p className="text-xs text-[#6B4E12]">
-                  The free daily quota resets tomorrow at midnight Pacific (see{' '}
-                  <a
-                    href={FIRESTORE_PRICING_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline font-medium"
+          {supabaseStatus.permissionDenied && (
+            <div className="bg-[#FFFBEB] border border-[#F3DC96] rounded-2xl p-4 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-xs sm:text-sm font-semibold text-[#7C560A] inline-flex items-center gap-1.5">
+                    <Database className="w-4 h-4 shrink-0" />
+                    <span>
+                      Supabase Table Permission Needed (42501) — Storefront using cached products
+                    </span>
+                  </p>
+                  <p className="text-xs text-[#6B4E12]">
+                    Your Supabase <code className="font-mono font-semibold">products</code> and{' '}
+                    <code className="font-mono font-semibold">orders</code> tables returned{' '}
+                    <code className="font-mono">permission denied</code>. Copy and run this SQL once in your Supabase SQL Editor, then click Retry Sync.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopySqlSnippet}
+                    className="h-9 px-3.5 border border-[#C9972C] bg-white text-[#7C560A] text-xs font-semibold rounded-lg hover:bg-[#FEF3C7] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
-                    Spark Enterprise quota limits
-                  </a>
-                  ). Your storefront continues running from cached &amp; local data until reset or plan upgrade.
-                </p>
+                    {copiedSql ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                        <span>SQL Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Setup SQL</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={migratingToSupabase}
+                    onClick={() => void handleMigrateProductsToSupabase()}
+                    className="h-9 px-3.5 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#4C1D95] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        migratingToSupabase ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>
+                      {migratingToSupabase
+                        ? 'Syncing...'
+                        : 'Retry Sync & Migrate 17 Products'}
+                    </span>
+                  </button>
+                </div>
               </div>
-              <a
-                href={FIRESTORE_QUOTA_UPGRADE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-9 px-3.5 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold inline-flex items-center justify-center hover:bg-[#4C1D95] whitespace-nowrap shrink-0"
-              >
-                Upgrade Database Plan
-              </a>
-            </div>
-          )}
-
-          {hasFrontendAdminAccess && !cloudVerified && (
-            <div className="bg-[#FFFBEB] border border-[#F3DC96] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <p className="text-xs sm:text-sm font-semibold text-[#7C560A] inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span>
-                    Email verification required for live Firestore Orders &amp; Customers sync
-                  </span>
-                </p>
-                <p className="text-xs text-[#6B4E12]">
-                  You signed in with Email/Password ({user?.email}). Edits save locally right now—verify your admin email or click Verify with Google to sync cloud Orders &amp; Users.
-                </p>
-                {verificationMsg && (
-                  <p className="text-xs font-semibold text-[#0F766E]">
-                    {verificationMsg}
-                  </p>
-                )}
-                {verificationErr && (
-                  <p className="text-xs font-semibold text-[#842029]">
-                    {verificationErr}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={verifyingAction}
-                  onClick={() => void handleVerifyWithGoogle()}
-                  className="h-9 px-3.5 bg-[#5B21B6] text-white text-xs font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                >
-                  Verify with Google
-                </button>
-                <button
-                  type="button"
-                  disabled={verifyingAction}
-                  onClick={() => void handleSendAdminVerificationEmail()}
-                  className="h-9 px-3.5 border border-[#D4C3E8] bg-white text-[#1E122B] text-xs font-semibold rounded-lg hover:bg-[#F4EFF8] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <Mail className="w-3.5 h-3.5" />
-                  <span>Send Verification Email</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={verifyingAction}
-                  onClick={() => void handleRefreshEmailVerification()}
-                  className="h-9 px-3 border border-[#C9972C] bg-[#FDF8EA] text-[#7C560A] text-xs font-semibold rounded-lg hover:bg-[#FAEECC] disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                >
-                  I&apos;ve Verified — Refresh
-                </button>
-              </div>
+              <pre className="text-[11px] leading-relaxed bg-[#1E122B] text-[#FAF8FB] rounded-xl p-3 overflow-x-auto">
+                {SUPABASE_SQL_SETUP_SNIPPET}
+              </pre>
             </div>
           )}
 
@@ -2490,14 +2402,29 @@ export function AdminDashboard({
                   </select>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={openCreateModal}
-                  className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add New Product</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={migratingToSupabase}
+                    onClick={() => void handleMigrateProductsToSupabase()}
+                    className="h-10 px-4 border border-[#C9972C] bg-[#FFFBEB] text-[#7C560A] text-xs sm:text-sm font-semibold rounded-lg hover:bg-[#FEF3C7] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Database className="w-4 h-4" />
+                    <span>
+                      {migratingToSupabase
+                        ? 'Syncing...'
+                        : `Sync to Supabase (${activeProducts.length})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openCreateModal}
+                    className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add New Product</span>
+                  </button>
+                </div>
               </div>
 
               {productMsg && (

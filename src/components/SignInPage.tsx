@@ -4,7 +4,7 @@ import {
   sendPasswordReset,
   signInWithEmailPassword,
   signInWithGoogleAccount,
-} from '../lib/firebase';
+} from '../lib/storeService';
 import { DEFAULT_STORE_SETTINGS, type StoreSettings } from '../types';
 import { WhatsAppIcon } from './SocialIcons';
 

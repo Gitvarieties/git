@@ -166,10 +166,8 @@ export function saveLocalOrderHistory(order: Order, ownerEmail?: string): void {
       ...order,
       ownerEmail: ownerEmail?.trim().toLowerCase() || '',
     };
-    localStorage.setItem(
-      LOCAL_ORDERS_KEY,
-      JSON.stringify([entry, ...list].slice(0, 50))
-    );
+    const deduped = [entry, ...list.filter((o) => o.id !== order.id)].slice(0, 50);
+    localStorage.setItem(LOCAL_ORDERS_KEY, JSON.stringify(deduped));
   } catch {
     // Ignore storage errors
   }
