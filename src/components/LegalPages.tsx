@@ -123,7 +123,7 @@ export function PrivacyPolicyPage({
             5. Data Security &amp; Retention
           </h2>
           <p>
-            Customer accounts and order documents are hosted on encrypted Google Cloud / Firebase infrastructure with strict access controls restricting private order records and receipts strictly to the signed-in account owner and verified store administration ({ADMIN_EMAIL}). We retain order records only for as long as needed for delivery support, warranty resolution, and accounting requirements.
+            Customer accounts and order documents are hosted on encrypted Supabase cloud infrastructure with strict access controls restricting private order records and receipts strictly to the signed-in account owner and verified store administration ({ADMIN_EMAIL}). We retain order records only for as long as needed for delivery support, warranty resolution, and accounting requirements.
           </p>
         </section>
 

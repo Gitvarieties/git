@@ -704,6 +704,7 @@ export function AdminDashboard({
   }, [initialFocusOrderId, orders]);
 
   const handleMigrateProductsToSupabase = async () => {
+    setActiveTab('products');
     setMigratingToSupabase(true);
     setProductError(null);
     setProductMsg(null);
@@ -712,7 +713,9 @@ export function AdminDashboard({
       onProductsChanged(res.products);
       saveLocalCatalogOverride(res.products);
       setProductMsg(
-        `Synced ${res.migratedCount} product(s) to Supabase successfully.`
+        `${res.migratedCount} ${
+          res.migratedCount === 1 ? 'product' : 'products'
+        } synced successfully`
       );
       setSupabaseStatus(getSupabaseSyncStatus());
     } catch (err) {
@@ -737,7 +740,7 @@ export function AdminDashboard({
     }
   };
 
-  // Combined customers list from registered Firestore users, local accounts, and order records
+  // Combined customers list from registered profiles, local accounts, and order records
   const customerRecords: AdminCustomerRecord[] = useMemo(() => {
     const map = new Map<string, AdminCustomerRecord>();
     const normalizePhone = (phone: string) => phone.replace(/\D/g, '').slice(-10);
@@ -2108,6 +2111,18 @@ export function AdminDashboard({
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Product</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={migratingToSupabase}
+                onClick={() => void handleMigrateProductsToSupabase()}
+                className="h-10 px-4 bg-[#C9972C] text-[#1E122B] text-xs sm:text-sm font-bold rounded-lg hover:bg-[#B8861E] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+              >
+                <Database className="w-4 h-4" />
+                <span>
+                  {migratingToSupabase ? 'Syncing...' : 'Sync to Supabase'}
+                </span>
               </button>
 
               <button

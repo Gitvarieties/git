@@ -74,6 +74,8 @@ DROP POLICY IF EXISTS "Public access orders" ON public.orders;
 CREATE POLICY "Public access orders" ON public.orders FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);`;
 
 const PRODUCTS_CACHE_KEY = 'git_varieties_cache_products';
+const PRODUCT_META_KEY = 'git_varieties_product_meta_v1';
+const ORDER_META_KEY = 'git_varieties_order_meta_v1';
 const CATEGORIES_CACHE_KEY = 'git_varieties_cache_categories';
 const SETTINGS_CACHE_KEY = 'git_varieties_cache_settings';
 const ADMIN_ORDERS_CACHE_KEY = 'git_varieties_cache_admin_orders';
@@ -614,6 +616,85 @@ function parseImageUrlsField(raw: unknown): string[] {
   return [];
 }
 
+interface StoredProductMeta {
+  subCategory?: string;
+  sizes?: string;
+  featured?: boolean;
+  reviews?: ProductReview[];
+  isStarterPlaceholder?: boolean;
+}
+
+function readProductMetaMap(): Record<string, StoredProductMeta> {
+  try {
+    if (typeof window === 'undefined') return {};
+    const raw = window.localStorage.getItem(PRODUCT_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, StoredProductMeta>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveProductMetaEntry(
+  id: string,
+  name: string,
+  meta: StoredProductMeta
+): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const map = readProductMetaMap();
+    const uuid = deterministicUuidFromKey(id);
+    const nameKey = `name:${name.trim().toLowerCase()}`;
+    const existing = map[id] ?? map[uuid] ?? map[nameKey] ?? {};
+    const merged: StoredProductMeta = {
+      ...existing,
+      ...meta,
+      reviews:
+        meta.reviews !== undefined ? meta.reviews : existing.reviews,
+    };
+    map[id] = merged;
+    map[uuid] = merged;
+    map[nameKey] = merged;
+    window.localStorage.setItem(PRODUCT_META_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota overflow
+  }
+}
+
+function getStarterOrStoredProductMeta(
+  id: string,
+  name: string
+): StoredProductMeta {
+  const nameLower = name.trim().toLowerCase();
+  const map = readProductMetaMap();
+  const stored =
+    map[id] ??
+    map[deterministicUuidFromKey(id)] ??
+    map[`name:${nameLower}`];
+
+  const starterMatch = INITIAL_PRODUCTS.find(
+    (p) =>
+      p.id === id ||
+      deterministicUuidFromKey(p.id) === id ||
+      p.name.trim().toLowerCase() === nameLower
+  );
+
+  return {
+    subCategory: stored?.subCategory ?? starterMatch?.subCategory,
+    sizes: stored?.sizes ?? starterMatch?.sizes,
+    featured:
+      stored?.featured !== undefined
+        ? stored.featured
+        : starterMatch?.featured,
+    reviews: stored?.reviews ?? starterMatch?.reviews,
+    isStarterPlaceholder:
+      stored?.isStarterPlaceholder ?? starterMatch?.isStarterPlaceholder,
+  };
+}
+
 function mapProductRow(rawRow: Record<string, unknown>): Product {
   const embedded =
     rawRow.data && typeof rawRow.data === 'object'
@@ -627,13 +708,21 @@ function mapProductRow(rawRow: Record<string, unknown>): Product {
     detectedProductColumnStyle = 'snake';
   }
 
+  const resolvedId = String(data.id ?? generateSafeId('prod'));
+  const resolvedName = String(data.name ?? data.title ?? '');
+  const metaFallback = getStarterOrStoredProductMeta(resolvedId, resolvedName);
+
   const rawOld = Number(
     data.oldPriceNgn ?? data.old_price_ngn ?? data.old_price ?? 0
   );
   const rawSub = String(
-    data.subCategory ?? data.sub_category ?? data.subcategory ?? ''
+    data.subCategory ??
+      data.sub_category ??
+      data.subcategory ??
+      metaFallback.subCategory ??
+      ''
   ).trim();
-  const rawSizes = String(data.sizes ?? '').trim();
+  const rawSizes = String(data.sizes ?? metaFallback.sizes ?? '').trim();
   const stockCandidate = data.stockQty ?? data.stock_qty ?? data.stock;
   const rawStockQty =
     stockCandidate !== null &&
@@ -650,11 +739,22 @@ function mapProductRow(rawRow: Record<string, unknown>): Product {
     data.imageUrls ?? data.image_urls ?? data.images
   );
   const parsedGallery = normalizeImageUrls(primaryUrl, rawGallery);
-  const reviews = parseProductReviews(data.reviews);
+  const dbReviews = parseProductReviews(data.reviews);
+  const reviews =
+    dbReviews.length > 0 ? dbReviews : metaFallback.reviews ?? [];
+
+  const activeFlag = data.inStock ?? data.in_stock ?? data.is_active ?? true;
+  const resolvedInStock =
+    rawStockQty === 0 ? false : Boolean(activeFlag);
+
+  const resolvedFeatured =
+    typeof data.featured === 'boolean'
+      ? data.featured
+      : Boolean(metaFallback.featured ?? false);
 
   return {
-    id: String(data.id ?? generateSafeId('prod')),
-    name: String(data.name ?? data.title ?? ''),
+    id: resolvedId,
+    name: resolvedName,
     category: normalizeCategory(data.category),
     subCategory: rawSub || undefined,
     sizes: rawSizes || undefined,
@@ -663,10 +763,11 @@ function mapProductRow(rawRow: Record<string, unknown>): Product {
     description: String(data.description ?? ''),
     imageUrl: parsedGallery[0] || primaryUrl,
     imageUrls: parsedGallery.length > 0 ? parsedGallery : undefined,
-    inStock: Boolean(data.inStock ?? data.in_stock ?? true),
+    inStock: resolvedInStock,
     stockQty: rawStockQty,
-    featured: Boolean(data.featured ?? false),
+    featured: resolvedFeatured,
     reviews: reviews.length > 0 ? reviews : undefined,
+    isStarterPlaceholder: metaFallback.isStarterPlaceholder,
   };
 }
 
@@ -674,8 +775,25 @@ function buildProductPayloads(
   id: string,
   sanitized: ReturnType<typeof sanitizeProductInput>
 ): Record<string, unknown>[] {
+  const resolvedUuid = deterministicUuidFromKey(id);
+
+  // Matches exact public.products table columns in Supabase:
+  // id (uuid), name, price, old_price, category, description, image_url, images, stock, is_active
+  const exactSupabasePayload: Record<string, unknown> = {
+    id: resolvedUuid,
+    name: sanitized.name,
+    price: sanitized.priceNgn,
+    old_price: sanitized.oldPriceNgn,
+    category: sanitized.category,
+    description: sanitized.description,
+    image_url: sanitized.imageUrl,
+    images: sanitized.imageUrls,
+    stock: sanitized.stockQty ?? (sanitized.inStock ? 15 : 0),
+    is_active: sanitized.inStock,
+  };
+
   const snakePayload: Record<string, unknown> = {
-    id,
+    id: resolvedUuid,
     name: sanitized.name,
     category: sanitized.category,
     sub_category: sanitized.subCategory,
@@ -692,7 +810,7 @@ function buildProductPayloads(
   };
 
   const camelPayload: Record<string, unknown> = {
-    id,
+    id: resolvedUuid,
     name: sanitized.name,
     category: sanitized.category,
     subCategory: sanitized.subCategory,
@@ -708,23 +826,9 @@ function buildProductPayloads(
     updatedAt: new Date().toISOString(),
   };
 
-  const genericPayload: Record<string, unknown> = {
-    id,
-    name: sanitized.name,
-    category: sanitized.category,
-    price: sanitized.priceNgn,
-    old_price: sanitized.oldPriceNgn,
-    description: sanitized.description,
-    image: sanitized.imageUrl,
-    images: sanitized.imageUrls,
-    in_stock: sanitized.inStock,
-    stock: sanitized.stockQty,
-    featured: sanitized.featured,
-  };
-
   return detectedProductColumnStyle === 'camel'
-    ? [camelPayload, snakePayload, genericPayload]
-    : [snakePayload, camelPayload, genericPayload];
+    ? [exactSupabasePayload, camelPayload, snakePayload]
+    : [exactSupabasePayload, snakePayload, camelPayload];
 }
 
 function extractMissingColumnFromError(err: unknown): string | null {
@@ -752,6 +856,17 @@ function isInvalidUuidError(err: unknown): boolean {
   );
 }
 
+function isInvalidIntegerIdError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const rec = err as { code?: unknown; message?: unknown };
+  const code = String(rec.code ?? '');
+  const msg = String(rec.message ?? '');
+  return (
+    (code === '22P02' && /bigint|integer|int4|int8|smallint/i.test(msg)) ||
+    code === '428C9'
+  );
+}
+
 async function adaptiveWriteRow(
   table: 'products' | 'orders',
   operation: 'upsert' | 'insert' | 'update',
@@ -762,17 +877,20 @@ async function adaptiveWriteRow(
 
   for (const basePayload of candidatePayloads) {
     let working = { ...basePayload };
+    let currentOp = operation;
+    let currentMatchId = matchId;
     let usedUuidFallback = false;
+    let strippedAutoId = false;
 
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < 25; attempt++) {
       let queryBuilder;
-      if (operation === 'upsert') {
+      if (currentOp === 'upsert') {
         queryBuilder = supabase
           .from(table)
           .upsert(working, { onConflict: 'id' })
           .select()
           .maybeSingle();
-      } else if (operation === 'insert') {
+      } else if (currentOp === 'insert') {
         queryBuilder = supabase
           .from(table)
           .insert(working)
@@ -781,10 +899,11 @@ async function adaptiveWriteRow(
       } else {
         const updateBody = { ...working };
         delete updateBody.id;
+        if (Object.keys(updateBody).length === 0) break;
         queryBuilder = supabase
           .from(table)
           .update(updateBody)
-          .eq('id', matchId ?? String(working.id ?? ''))
+          .eq('id', currentMatchId ?? String(working.id ?? ''))
           .select()
           .maybeSingle();
       }
@@ -805,12 +924,36 @@ async function adaptiveWriteRow(
         throw error;
       }
 
-      if (isInvalidUuidError(error) && !usedUuidFallback && working.id) {
+      if (
+        String((error as { code?: unknown }).code ?? '') === '42P10' &&
+        currentOp === 'upsert'
+      ) {
+        currentOp = 'insert';
+        continue;
+      }
+
+      if (isInvalidIntegerIdError(error) && !strippedAutoId) {
+        strippedAutoId = true;
+        const nextWorking = { ...working };
+        delete nextWorking.id;
+        working = nextWorking;
+        if (currentOp === 'upsert') {
+          currentOp = 'insert';
+        }
+        continue;
+      }
+
+      if (isInvalidUuidError(error) && !usedUuidFallback) {
         usedUuidFallback = true;
-        working = {
-          ...working,
-          id: deterministicUuidFromKey(String(working.id)),
-        };
+        if (working.id) {
+          working = {
+            ...working,
+            id: deterministicUuidFromKey(String(working.id)),
+          };
+        }
+        if (currentMatchId) {
+          currentMatchId = deterministicUuidFromKey(currentMatchId);
+        }
         continue;
       }
 
@@ -871,10 +1014,40 @@ function persistProductsToLocalCache(products: Product[]): void {
 export async function migrateCachedProductsToSupabase(
   explicitSource?: Product[]
 ): Promise<{ migratedCount: number; products: Product[] }> {
-  const source =
-    explicitSource && explicitSource.length > 0
-      ? explicitSource
-      : getSourceProductsForMigration();
+  const cachedSource = getSourceProductsForMigration();
+  const sourceMap = new Map<string, Product>();
+  for (const item of cachedSource) {
+    sourceMap.set(item.name.trim().toLowerCase(), item);
+  }
+  if (explicitSource && explicitSource.length > 0) {
+    for (const item of explicitSource) {
+      sourceMap.set(item.name.trim().toLowerCase(), item);
+    }
+  }
+  const source = Array.from(sourceMap.values());
+
+  const { data: existingData, error: existingErr } = await supabase
+    .from('products')
+    .select('*');
+  if (existingErr) {
+    if (isPermissionDeniedError(existingErr)) {
+      emitSyncStatus({
+        permissionDenied: true,
+        lastError: formatSupabaseError(existingErr, 'Permission denied'),
+      });
+    }
+    throw new Error(
+      formatSupabaseError(existingErr, 'Could not read Supabase products table.')
+    );
+  }
+
+  const existingMapped = ((existingData ?? []) as Record<string, unknown>[]).map(
+    mapProductRow
+  );
+  const existingById = new Map(existingMapped.map((p) => [p.id, p]));
+  const existingByName = new Map(
+    existingMapped.map((p) => [p.name.trim().toLowerCase(), p])
+  );
 
   const migrated: Product[] = [];
   for (const item of source) {
@@ -892,17 +1065,41 @@ export async function migrateCachedProductsToSupabase(
       stockQty: item.stockQty ?? null,
       featured: item.featured,
     });
-    const payloads = buildProductPayloads(item.id, sanitized);
-    const savedRow = await adaptiveWriteRow('products', 'upsert', item.id, payloads);
+
+    const matchedExisting =
+      existingById.get(item.id) ??
+      existingById.get(deterministicUuidFromKey(item.id)) ??
+      existingByName.get(item.name.trim().toLowerCase());
+
+    const targetId =
+      matchedExisting?.id ?? deterministicUuidFromKey(item.id);
+
+    saveProductMetaEntry(targetId, sanitized.name, {
+      subCategory: sanitized.subCategory ?? undefined,
+      sizes: sanitized.sizes ?? undefined,
+      featured: sanitized.featured,
+      reviews: item.reviews,
+      isStarterPlaceholder: item.isStarterPlaceholder,
+    });
+
+    const payloads = buildProductPayloads(targetId, sanitized);
+    const savedRow = await adaptiveWriteRow(
+      'products',
+      matchedExisting ? 'update' : 'insert',
+      targetId,
+      payloads
+    );
     if (savedRow) {
       migrated.push(mapProductRow(savedRow));
     } else {
-      migrated.push(item);
+      migrated.push({ ...item, id: targetId });
     }
   }
 
   try {
-    window.localStorage.setItem(MIGRATION_FLAG_KEY, '1');
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(MIGRATION_FLAG_KEY, '1');
+    }
   } catch {
     // Ignore storage issues
   }
@@ -1004,15 +1201,27 @@ export async function addProductReviewInStore(
   };
 
   const nextReviews = [newReview, ...existingReviews].slice(0, 50);
+  const currentCached = getCachedCatalogProductsImmediate();
+  const targetProd = currentCached.find(
+    (p) => p.id === safeId || deterministicUuidFromKey(p.id) === safeId
+  );
+
+  saveProductMetaEntry(safeId, targetProd?.name ?? '', {
+    reviews: nextReviews,
+  });
+
   await adaptiveWriteRow('products', 'update', safeId, [
     { reviews: nextReviews, updated_at: new Date().toISOString() },
     { reviews: nextReviews, updatedAt: new Date().toISOString() },
-  ]);
+  ]).catch(() => {
+    // Reviews are saved locally when products table omits a reviews column
+  });
 
-  const currentCached = getCachedCatalogProductsImmediate();
   persistProductsToLocalCache(
     currentCached.map((p) =>
-      p.id === safeId ? { ...p, reviews: nextReviews } : p
+      p.id === safeId || deterministicUuidFromKey(p.id) === safeId
+        ? { ...p, reviews: nextReviews }
+        : p
     )
   );
   return nextReviews;
@@ -1020,13 +1229,21 @@ export async function addProductReviewInStore(
 
 export async function createProductInStore(input: ProductInput): Promise<Product> {
   const sanitized = sanitizeProductInput(input);
-  const id = generateSafeId('prod');
-  const payloads = buildProductPayloads(id, sanitized);
-  const saved = await adaptiveWriteRow('products', 'insert', id, payloads);
+  const rawId = generateSafeId('prod');
+  const uuidId = deterministicUuidFromKey(rawId);
+
+  saveProductMetaEntry(uuidId, sanitized.name, {
+    subCategory: sanitized.subCategory ?? undefined,
+    sizes: sanitized.sizes ?? undefined,
+    featured: sanitized.featured,
+  });
+
+  const payloads = buildProductPayloads(uuidId, sanitized);
+  const saved = await adaptiveWriteRow('products', 'insert', uuidId, payloads);
   const created: Product = saved
     ? mapProductRow(saved)
     : {
-        id,
+        id: uuidId,
         name: sanitized.name,
         category: sanitized.category,
         subCategory: sanitized.subCategory ?? undefined,
@@ -1055,13 +1272,21 @@ export async function updateProductInStore(
 ): Promise<Product> {
   const sanitized = sanitizeProductInput(input);
   const safeId = productId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-  const payloads = buildProductPayloads(safeId, sanitized);
+  const uuidId = isUuidString(safeId) ? safeId : deterministicUuidFromKey(safeId);
+
+  saveProductMetaEntry(uuidId, sanitized.name, {
+    subCategory: sanitized.subCategory ?? undefined,
+    sizes: sanitized.sizes ?? undefined,
+    featured: sanitized.featured,
+  });
+
+  const payloads = buildProductPayloads(uuidId, sanitized);
   const saved = await adaptiveWriteRow('products', 'update', safeId, payloads);
 
   const updated: Product = saved
     ? mapProductRow(saved)
     : {
-        id: safeId,
+        id: uuidId,
         name: sanitized.name,
         category: sanitized.category,
         subCategory: sanitized.subCategory ?? undefined,
@@ -1078,7 +1303,9 @@ export async function updateProductInStore(
 
   const currentCached = getCachedCatalogProductsImmediate();
   persistProductsToLocalCache(
-    currentCached.map((p) => (p.id === safeId ? updated : p))
+    currentCached.map((p) =>
+      p.id === safeId || p.id === uuidId ? updated : p
+    )
   );
   return updated;
 }
@@ -1280,6 +1507,49 @@ export interface CreateOrderInput {
   hasConfirmedTransfer: boolean;
 }
 
+interface StoredOrderMeta {
+  orderNumber?: string;
+  customerId?: string;
+  customerEmail?: string;
+  state?: string;
+  deliveryAddress?: string;
+  deliveryLocation?: string;
+  deliveryNote?: string;
+  subtotalNgn?: number;
+  deliveryFeeNgn?: number;
+  receiptDataUrl?: string;
+  receiptFileName?: string;
+  hasConfirmedTransfer?: boolean;
+  adminSeen?: boolean;
+}
+
+function readOrderMetaMap(): Record<string, StoredOrderMeta> {
+  try {
+    if (typeof window === 'undefined') return {};
+    const raw = window.localStorage.getItem(ORDER_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, StoredOrderMeta>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOrderMetaEntry(id: string, meta: StoredOrderMeta): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const map = readOrderMetaMap();
+    const uuid = deterministicUuidFromKey(id);
+    map[id] = { ...(map[id] ?? {}), ...meta };
+    map[uuid] = { ...(map[uuid] ?? {}), ...meta };
+    window.localStorage.setItem(ORDER_META_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota overflow
+  }
+}
+
 function mapOrderRow(rawRow: Record<string, unknown>): Order {
   const embedded =
     rawRow.data && typeof rawRow.data === 'object'
@@ -1306,52 +1576,109 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
     }
   }
 
+  const orderId = String(data.id ?? generateSafeId('ord'));
+  const orderMeta =
+    readOrderMetaMap()[orderId] ??
+    readOrderMetaMap()[deterministicUuidFromKey(orderId)];
+
   const createdRaw = data.createdAt ?? data.created_at;
   const createdAt =
     createdRaw && !Number.isNaN(Date.parse(String(createdRaw)))
       ? new Date(String(createdRaw))
       : undefined;
 
-  const rawAdminSeen = data.adminSeen ?? data.admin_seen;
+  const rawAdminSeen = data.adminSeen ?? data.admin_seen ?? orderMeta?.adminSeen;
+  const totalNgn = Number(data.totalNgn ?? data.total_ngn ?? data.total ?? 0);
+  const itemsSubtotal = parsedItems.reduce(
+    (sum, it) => sum + Number(it.priceNgn || 0) * Math.max(1, Number(it.quantity || 1)),
+    0
+  );
+  const subtotalNgn =
+    Number(
+      data.subtotalNgn ??
+        data.subtotal_ngn ??
+        data.subtotal ??
+        orderMeta?.subtotalNgn ??
+        0
+    ) || itemsSubtotal;
+  const deliveryFeeNgn =
+    Number(
+      data.deliveryFeeNgn ??
+        data.delivery_fee_ngn ??
+        data.delivery_fee ??
+        orderMeta?.deliveryFeeNgn ??
+        0
+    ) || Math.max(0, totalNgn - subtotalNgn);
+
+  const fallbackOrderNum = `GV-${orderId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'ORDER'}`;
 
   return {
-    id: String(data.id ?? generateSafeId('ord')),
-    orderNumber: String(data.orderNumber ?? data.order_number ?? data.id ?? ''),
-    customerId: String(data.customerId ?? data.customer_id ?? ''),
-    customerName: String(data.customerName ?? data.customer_name ?? data.name ?? ''),
-    customerPhone: String(data.customerPhone ?? data.customer_phone ?? data.phone ?? ''),
+    id: orderId,
+    orderNumber: String(
+      data.orderNumber ??
+        data.order_number ??
+        orderMeta?.orderNumber ??
+        fallbackOrderNum
+    ),
+    customerId: String(
+      data.customerId ?? data.customer_id ?? orderMeta?.customerId ?? ''
+    ),
+    customerName: String(
+      data.customerName ?? data.customer_name ?? data.name ?? ''
+    ),
+    customerPhone: String(
+      data.customerPhone ?? data.customer_phone ?? data.phone ?? ''
+    ),
     customerEmail: data.customerEmail
       ? String(data.customerEmail)
       : data.customer_email
       ? String(data.customer_email)
-      : undefined,
-    state: String(data.state ?? 'Lagos'),
+      : orderMeta?.customerEmail,
+    state: String(data.state ?? orderMeta?.state ?? 'Lagos'),
     deliveryAddress: String(
-      data.deliveryAddress ?? data.delivery_address ?? data.address ?? ''
+      data.deliveryAddress ??
+        data.delivery_address ??
+        data.customer_address ??
+        data.address ??
+        orderMeta?.deliveryAddress ??
+        ''
     ),
     deliveryLocation: String(
       data.deliveryLocation ??
         data.delivery_location ??
         data.lagosZone ??
+        orderMeta?.deliveryLocation ??
         'Lagos - Mainland (Ikeja / Surulere / Yaba)'
     ),
-    deliveryNote: String(data.deliveryNote ?? data.delivery_note ?? data.note ?? ''),
+    deliveryNote: String(
+      data.deliveryNote ??
+        data.delivery_note ??
+        data.note ??
+        orderMeta?.deliveryNote ??
+        ''
+    ),
     items: parsedItems,
-    subtotalNgn: Number(
-      data.subtotalNgn ?? data.subtotal_ngn ?? data.subtotal ?? 0
-    ),
-    deliveryFeeNgn: Number(
-      data.deliveryFeeNgn ?? data.delivery_fee_ngn ?? data.delivery_fee ?? 0
-    ),
-    totalNgn: Number(data.totalNgn ?? data.total_ngn ?? data.total ?? 0),
+    subtotalNgn,
+    deliveryFeeNgn,
+    totalNgn,
     receiptDataUrl: String(
-      data.receiptDataUrl ?? data.receipt_data_url ?? data.receipt_url ?? ''
+      data.receiptDataUrl ??
+        data.receipt_data_url ??
+        data.receipt_url ??
+        orderMeta?.receiptDataUrl ??
+        ''
     ),
     receiptFileName: String(
-      data.receiptFileName ?? data.receipt_file_name ?? ''
+      data.receiptFileName ??
+        data.receipt_file_name ??
+        orderMeta?.receiptFileName ??
+        ''
     ),
     hasConfirmedTransfer: Boolean(
-      data.hasConfirmedTransfer ?? data.has_confirmed_transfer ?? true
+      data.hasConfirmedTransfer ??
+        data.has_confirmed_transfer ??
+        orderMeta?.hasConfirmedTransfer ??
+        true
     ),
     status: (data.status as OrderStatus) ?? 'Pending',
     adminSeen: typeof rawAdminSeen === 'boolean' ? rawAdminSeen : undefined,
@@ -1416,10 +1743,43 @@ export async function submitCustomerOrder(
 
   const customerId = currentStoreUserSnapshot?.uid ?? '';
   const customerEmail = currentStoreUserSnapshot?.email ?? '';
-  const orderId = generateSafeId('ord');
+  const rawOrderId = generateSafeId('ord');
+  const orderId = deterministicUuidFromKey(rawOrderId);
   const shortCode = Math.floor(1000 + Math.random() * 9000);
   const orderNumber = `GV-${shortCode}`;
   const nowIso = new Date().toISOString();
+  const cleanLocation = input.deliveryLocation.trim().slice(0, 120);
+  const fullAddress = `${deliveryAddress} — ${cleanLocation} (${state})`;
+
+  saveOrderMetaEntry(orderId, {
+    orderNumber,
+    customerId,
+    customerEmail,
+    state,
+    deliveryAddress,
+    deliveryLocation: cleanLocation,
+    deliveryNote,
+    subtotalNgn,
+    deliveryFeeNgn,
+    receiptDataUrl,
+    receiptFileName,
+    hasConfirmedTransfer: true,
+    adminSeen: false,
+  });
+
+  // Matches exact public.orders table columns in Supabase:
+  // id (uuid), customer_name, customer_phone, customer_address, items, total, payment_method, status, created_at
+  const exactSupabaseOrderPayload: Record<string, unknown> = {
+    id: orderId,
+    customer_name: customerName,
+    customer_phone: customerPhone,
+    customer_address: fullAddress,
+    items,
+    total: totalNgn,
+    payment_method: 'Bank Transfer',
+    status: 'Pending',
+    created_at: nowIso,
+  };
 
   const snakePayload: Record<string, unknown> = {
     id: orderId,
@@ -1430,7 +1790,7 @@ export async function submitCustomerOrder(
     customer_phone: customerPhone,
     state,
     delivery_address: deliveryAddress,
-    delivery_location: input.deliveryLocation.trim().slice(0, 120),
+    delivery_location: cleanLocation,
     delivery_note: deliveryNote,
     items,
     subtotal_ngn: subtotalNgn,
@@ -1453,7 +1813,7 @@ export async function submitCustomerOrder(
     customerPhone,
     state,
     deliveryAddress,
-    deliveryLocation: input.deliveryLocation.trim().slice(0, 120),
+    deliveryLocation: cleanLocation,
     deliveryNote,
     items,
     subtotalNgn,
@@ -1469,8 +1829,8 @@ export async function submitCustomerOrder(
 
   const payloads =
     detectedOrderColumnStyle === 'camel'
-      ? [camelPayload, snakePayload]
-      : [snakePayload, camelPayload];
+      ? [exactSupabaseOrderPayload, camelPayload, snakePayload]
+      : [exactSupabaseOrderPayload, snakePayload, camelPayload];
 
   const fallbackOrder: Order = {
     id: orderId,
@@ -1501,7 +1861,7 @@ export async function submitCustomerOrder(
     saveLocalOrderHistory(mapped, customerEmail);
     return mapped;
   } catch (error) {
-    // Still preserve order locally so customer checkout never fails silently if Supabase RLS blocks anon inserts
+    // Still preserve order locally so customer checkout never fails silently if Supabase blocks writes
     saveLocalOrderHistory(fallbackOrder, customerEmail);
     if (isPermissionDeniedError(error)) {
       return fallbackOrder;
@@ -1561,11 +1921,12 @@ export async function updateOrderStatusInStore(
 ): Promise<void> {
   const safeId = orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
   updateLocalOrderStatus(safeId, status);
+  saveOrderMetaEntry(safeId, { adminSeen: true });
 
   await adaptiveWriteRow('orders', 'update', safeId, [
+    { status },
     { status, admin_seen: true },
     { status, adminSeen: true },
-    { status },
   ]).catch((err) => {
     if (!isPermissionDeniedError(err)) throw err;
   });
@@ -1574,6 +1935,7 @@ export async function updateOrderStatusInStore(
 export async function markOrderSeenInStore(orderId: string): Promise<void> {
   const safeId = orderId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
   markLocalOrderSeen(safeId);
+  saveOrderMetaEntry(safeId, { adminSeen: true });
 
   await adaptiveWriteRow('orders', 'update', safeId, [
     { admin_seen: true },
