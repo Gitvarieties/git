@@ -17,6 +17,10 @@ const DEFAULT_ALLOWED_ORIGINS = new Set<string>([
   'https://ais-pre-xntyoyrgd6c53bhrghymid-388105022223.europe-west2.run.app',
 ]);
 
+function cleanEnvSecret(raw: string | undefined): string {
+  return (raw ?? '').trim().replace(/^["'[]+|["'\]]+$/g, '').trim();
+}
+
 function getCorsHeaders(origin: string | null): Record<string, string> {
   const extra = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
     .split(',')
@@ -284,13 +288,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: authResult.error }, authResult.status, origin);
   }
 
-  const botToken = (Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '').trim();
-  const channelId = (Deno.env.get('TELEGRAM_CHANNEL_ID') ?? '').trim();
+  const botToken = cleanEnvSecret(Deno.env.get('TELEGRAM_BOT_TOKEN'));
+  const channelId = cleanEnvSecret(Deno.env.get('TELEGRAM_CHANNEL_ID'));
   if (!botToken || !channelId) {
     return jsonResponse(
       {
         error:
-          'Telegram secrets are missing. Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in Supabase Edge Functions Secrets.',
+          'Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in Supabase Edge Functions -> Secrets.',
       },
       503,
       origin

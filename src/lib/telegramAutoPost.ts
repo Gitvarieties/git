@@ -6,7 +6,7 @@ export interface TelegramPostResult {
   message?: string;
 }
 
-const EDGE_FUNCTION_URL = `${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/telegram-post-product`;
+const EDGE_FUNCTION_URL = `${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/telegram-post`;
 
 async function normalizeImageForRemoteEndpoint(rawUrl: string): Promise<string> {
   const trimmed = String(rawUrl ?? '').trim();
@@ -25,7 +25,6 @@ async function normalizeImageForRemoteEndpoint(rawUrl: string): Promise<string> 
     if (host === 'gitvarieties.com' || host === 'www.gitvarieties.com') {
       return `https://gitvarieties.com${resolved.pathname}`;
     }
-    // Convert same-origin local/preview preset asset to a JPEG Data URL for the Edge Function
     const res = await fetch(resolved.toString());
     if (!res.ok) return trimmed;
     const blob = await res.blob();
@@ -43,10 +42,10 @@ async function normalizeImageForRemoteEndpoint(rawUrl: string): Promise<string> 
 
 type EndpointAttempt =
   | { kind: 'ok' }
-  | { kind: 'unavailable'; status: number; message?: string }
+  | { kind: 'fallback'; message?: string }
   | { kind: 'error'; message: string };
 
-async function callTelegramEndpoint(
+async function postToEndpoint(
   url: string,
   headers: Record<string, string>,
   payload: Record<string, unknown>,
@@ -62,38 +61,27 @@ async function callTelegramEndpoint(
       signal: controller.signal,
     });
 
-    const contentType = response.headers.get('content-type') ?? '';
-    const isJson = contentType.includes('application/json');
-
-    if (
-      response.status === 404 ||
-      response.status === 405 ||
-      !isJson
-    ) {
-      return { kind: 'unavailable', status: response.status };
-    }
-
-    const data = (await response.json()) as {
+    const data = (await response.json().catch(() => null)) as {
       ok?: boolean;
       error?: string;
       message?: string;
-    };
+    } | null;
 
     if (response.ok && data?.ok) {
       return { kind: 'ok' };
     }
 
-    const errMsg = data?.error || data?.message || 'Could not post to Telegram channel.';
-    if (response.status === 503) {
-      return { kind: 'unavailable', status: 503, message: errMsg };
+    const errMsg = data?.error || data?.message;
+    if (response.status === 404 || response.status === 405 || response.status === 503 || !data) {
+      return { kind: 'fallback', message: errMsg };
     }
 
-    return { kind: 'error', message: errMsg };
+    return { kind: 'error', message: errMsg || 'Could not post to Telegram channel.' };
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       return { kind: 'error', message: 'Telegram request timed out.' };
     }
-    return { kind: 'unavailable', status: 0 };
+    return { kind: 'fallback' };
   } finally {
     window.clearTimeout(timeout);
   }
@@ -108,7 +96,7 @@ export async function postNewProductToTelegram(
     if (!accessToken) {
       return {
         posted: false,
-        message: 'Please sign in with your admin email to auto-post to Telegram.',
+        message: 'Sign in with your admin email to auto-post to Telegram.',
       };
     }
 
@@ -120,19 +108,9 @@ export async function postNewProductToTelegram(
       imageUrl: product.imageUrl,
     };
 
-    const callLocalBackend = () =>
-      callTelegramEndpoint(
-        '/api/telegram/post-product',
-        {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        basePayload
-      );
-
     const callEdgeFunction = async () => {
       const normalizedImage = await normalizeImageForRemoteEndpoint(product.imageUrl);
-      return callTelegramEndpoint(
+      return postToEndpoint(
         EDGE_FUNCTION_URL,
         {
           'Content-Type': 'application/json',
@@ -143,40 +121,44 @@ export async function postNewProductToTelegram(
       );
     };
 
+    const callBuiltInRoute = () =>
+      postToEndpoint(
+        '/api/telegram/post-product',
+        {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        basePayload
+      );
+
     const host =
       typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
-    const isStaticCustomDomain =
+    const isGitHubPages =
       host === 'gitvarieties.com' || host === 'www.gitvarieties.com';
 
-    const first = isStaticCustomDomain
+    const primary = isGitHubPages
       ? await callEdgeFunction()
-      : await callLocalBackend();
-    if (first.kind === 'ok') return { posted: true };
-    if (first.kind === 'error') return { posted: false, message: first.message };
+      : await callBuiltInRoute();
+    if (primary.kind === 'ok') return { posted: true };
+    if (primary.kind === 'error') return { posted: false, message: primary.message };
 
-    const second = isStaticCustomDomain
-      ? await callLocalBackend()
+    const secondary = isGitHubPages
+      ? await callBuiltInRoute()
       : await callEdgeFunction();
-    if (second.kind === 'ok') return { posted: true };
-    if (second.kind === 'error') return { posted: false, message: second.message };
-
-    if (first.message) {
-      return { posted: false, message: first.message };
-    }
-    if (second.message) {
-      return { posted: false, message: second.message };
-    }
+    if (secondary.kind === 'ok') return { posted: true };
+    if (secondary.kind === 'error') return { posted: false, message: secondary.message };
 
     return {
       posted: false,
-      message: isStaticCustomDomain
-        ? 'Deploy the Supabase Edge Function "telegram-post-product" with TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in Supabase Secrets.'
-        : 'Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in Settings -> Secrets (or Supabase Edge Functions Secrets).',
+      message:
+        primary.message ||
+        secondary.message ||
+        'Deploy the Supabase Edge Function "telegram-post" with TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in Supabase Edge Functions -> Secrets.',
     };
   } catch {
     return {
       posted: false,
-      message: 'Could not reach the Telegram auto-post service.',
+      message: 'Could not reach Telegram auto-post.',
     };
   }
 }

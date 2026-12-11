@@ -49,4 +49,4 @@ jobs:
         if: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase functions deploy telegram-post-product --project-ref bwdmevecmimormzumqfo --no-verify-jwt
+        run: supabase functions deploy telegram-post --project-ref bwdmevecmimormzumqfo --no-verify-jwt

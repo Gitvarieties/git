@@ -376,8 +376,14 @@ async function startServer() {
         return;
       }
 
-      const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
-      const channelId = (process.env.TELEGRAM_CHANNEL_ID ?? '').trim();
+      const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '')
+        .trim()
+        .replace(/^["'[]+|["'\]]+$/g, '')
+        .trim();
+      const channelId = (process.env.TELEGRAM_CHANNEL_ID ?? '')
+        .trim()
+        .replace(/^["'[]+|["'\]]+$/g, '')
+        .trim();
       if (!botToken || !channelId) {
         res.status(503).json({
           error:
