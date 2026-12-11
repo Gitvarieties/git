@@ -1,0 +1,4 @@
+project_id = "bwdmevecmimormzumqfo"
+
+[functions.telegram-post-product]
+verify_jwt = false

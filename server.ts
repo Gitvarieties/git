@@ -298,10 +298,75 @@ interface CatalogSummaryItem {
 async function startServer() {
   const app = express();
 
-  // Route-scoped 2MB parser so compressed uploaded product photos (base64 Data URLs) can be forwarded to Telegram sendPhoto
+  const allowedTelegramOrigins = new Set<string>([
+    'https://gitvarieties.com',
+    'https://www.gitvarieties.com',
+  ]);
+  const applyTelegramCors = (
+    req: express.Request,
+    res: express.Response
+  ): boolean => {
+    const origin = req.headers.origin;
+    if (!origin) return true;
+    const hostHeader = (
+      (req.headers['x-forwarded-host'] as string | undefined) ||
+      req.headers.host ||
+      ''
+    )
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    let isSameHost = false;
+    try {
+      isSameHost = new URL(origin).host.toLowerCase() === hostHeader;
+    } catch {
+      return false;
+    }
+    if (isSameHost || allowedTelegramOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Vary', 'Origin');
+      return true;
+    }
+    return false;
+  };
+
+  app.options('/api/telegram/post-product', (req, res) => {
+    if (!applyTelegramCors(req, res)) {
+      res.status(403).json({ error: 'Origin not allowed.' });
+      return;
+    }
+    res.sendStatus(204);
+  });
+
+  const telegramJsonParser = express.json({ limit: '3mb' });
+
+  // Route-scoped 3MB parser returning JSON errors (never HTML) so uploaded product photos post cleanly to Telegram sendPhoto
   app.post(
     '/api/telegram/post-product',
-    express.json({ limit: '2mb' }),
+    (req, res, next) => {
+      if (!applyTelegramCors(req, res)) {
+        res.status(403).json({ error: 'Origin not allowed.' });
+        return;
+      }
+      telegramJsonParser(req, res, (err) => {
+        if (err) {
+          const status =
+            typeof (err as { status?: unknown }).status === 'number'
+              ? (err as { status: number }).status
+              : 400;
+          res.status(status).json({
+            error:
+              status === 413
+                ? 'Product image is too large to post to Telegram.'
+                : 'Invalid JSON request body.',
+          });
+          return;
+        }
+        next();
+      });
+    },
     async (req, res) => {
       const authResult = await verifySupabaseAdminRequest(
         req.headers.authorization
