@@ -104,6 +104,7 @@ import {
   type StoreUser,
   type SupabaseSyncStatus,
 } from '../lib/storeService';
+import { postNewProductToTelegram } from '../lib/telegramAutoPost';
 import {
   ADMIN_EMAIL,
   BEAUTY_SUBCATEGORIES,
@@ -1386,11 +1387,22 @@ export function AdminDashboard({
         const next = [finalProduct, ...activeProducts];
         onProductsChanged(next);
         saveLocalCatalogOverride(next);
-        setProductMsg(
-          cloudWarning
-            ? `Added "${finalProduct.name}" locally (Supabase sync pending: ${cloudWarning}).`
-            : `Added "${finalProduct.name}" to Supabase & Storefront.`
-        );
+        const telegramResult = await postNewProductToTelegram(finalProduct);
+        if (cloudWarning) {
+          setProductMsg(
+            telegramResult.posted
+              ? `Added "${finalProduct.name}" locally & posted to Telegram channel (Supabase sync pending: ${cloudWarning}).`
+              : `Added "${finalProduct.name}" locally (Supabase sync pending: ${cloudWarning}).`
+          );
+        } else {
+          setProductMsg(
+            telegramResult.posted
+              ? `Added "${finalProduct.name}" to Supabase, Storefront & Telegram channel.`
+              : `Added "${finalProduct.name}" to Supabase & Storefront. (Telegram post skipped: ${
+                  telegramResult.message || 'Not configured'
+                })`
+          );
+        }
       }
 
       setSupabaseStatus(getSupabaseSyncStatus());
