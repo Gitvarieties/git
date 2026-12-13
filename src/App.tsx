@@ -722,26 +722,65 @@ function StorefrontApp() {
     const brand = storeSettings.brandName || STORE_CONTACT.brandName;
     if (activePage === 'home' && selectedProduct) {
       const priceLabel = formatNaira(selectedProduct.priceNgn);
-      document.title = `${selectedProduct.name} (${priceLabel}) | ${brand}`;
-      upsertMeta('property', 'og:title', `${selectedProduct.name} — ${priceLabel}`);
+      const rawDesc = String(selectedProduct.description ?? '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const descPreview = rawDesc
+        ? `${rawDesc.slice(0, 150)} - Order now on WhatsApp`
+        : `Order ${selectedProduct.name} - ${priceLabel} now on WhatsApp`;
+      const absImage = getAbsoluteProductImageUrl(
+        selectedProduct.imageUrl,
+        selectedProduct
+      );
+      const shareUrl = getProductShareUrl(selectedProduct);
+
+      document.title = `${selectedProduct.name} - ${priceLabel} | Git Varieties`;
+      upsertMeta('property', 'og:type', 'product');
+      upsertMeta('property', 'og:site_name', 'Git Varieties');
       upsertMeta(
         'property',
-        'og:description',
-        `Check this out from ${brand}. ${selectedProduct.description.slice(0, 150)}`
+        'og:title',
+        `${selectedProduct.name} - ${priceLabel} | Git Varieties`
       );
+      upsertMeta('property', 'og:description', descPreview);
+      upsertMeta('property', 'og:image', absImage);
+      upsertMeta('property', 'og:url', shareUrl);
+      upsertMeta('name', 'twitter:card', 'summary_large_image');
       upsertMeta(
-        'property',
-        'og:image',
-        getAbsoluteProductImageUrl(selectedProduct.imageUrl)
+        'name',
+        'twitter:title',
+        `${selectedProduct.name} - ${priceLabel} | Git Varieties`
       );
-      upsertMeta('property', 'og:url', getProductShareUrl(selectedProduct));
+      upsertMeta('name', 'twitter:description', descPreview);
+      upsertMeta('name', 'twitter:image', absImage);
     } else {
-      upsertMeta('property', 'og:title', brand);
+      document.title = `${brand} | Shop Quality Everyday Essentials Online`;
+      upsertMeta('property', 'og:type', 'website');
+      upsertMeta('property', 'og:site_name', 'Git Varieties');
+      upsertMeta(
+        'property',
+        'og:title',
+        'Git Varieties - Quality Bags, Shoes & More'
+      );
       upsertMeta(
         'property',
         'og:description',
-        `${brand} in Lagos, Nigeria — ${storeSettings.tagline || STORE_CONTACT.tagline}.`
+        'Shop quality bags, shoes and more. Fast delivery in Kaduna & Nigeria.'
       );
+      upsertMeta('property', 'og:image', 'https://gitvarieties.com/og-image.jpg');
+      upsertMeta('property', 'og:url', 'https://gitvarieties.com/');
+      upsertMeta('name', 'twitter:card', 'summary_large_image');
+      upsertMeta(
+        'name',
+        'twitter:title',
+        'Git Varieties - Quality Bags, Shoes & More'
+      );
+      upsertMeta(
+        'name',
+        'twitter:description',
+        'Shop quality bags, shoes and more. Fast delivery in Kaduna & Nigeria.'
+      );
+      upsertMeta('name', 'twitter:image', 'https://gitvarieties.com/og-image.jpg');
     }
   }, [
     activePage,
@@ -1074,9 +1113,11 @@ function StorefrontApp() {
 
   const handleOpenProduct = (product: Product) => {
     setSelectedProductId(product.id);
-    const nextPath = `/product/${encodeURIComponent(getProductSlug(product))}`;
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState({}, '', nextPath);
+    const nextUrl = `/product/${encodeURIComponent(
+      getProductSlug(product)
+    )}?buy_now=true`;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.pushState({}, '', nextUrl);
     }
   };
 

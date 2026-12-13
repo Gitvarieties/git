@@ -6,6 +6,15 @@ import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  decodeBase64DataImage,
+  formatProductOgTags,
+  injectProductOgIntoHtml,
+  matchOgProductBySlug,
+  normalizeSupabaseProductRow,
+  type OgProductRecord,
+  slugifyProductName,
+} from './src/lib/ogHtml.ts';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './src/lib/supabase.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -163,20 +172,29 @@ function resolveTelegramPhoto(
     if (!SAFE_ASSET_FILENAME_RE.test(filename)) {
       return { kind: 'error', message: 'Invalid local product image path.' };
     }
-    const baseDir = isSrcAsset
-      ? path.resolve(__dirname, 'src', 'assets', 'images')
-      : path.resolve(__dirname, 'dist', 'assets');
-    const resolvedPath = path.resolve(baseDir, filename);
-    if (!resolvedPath.startsWith(baseDir + path.sep)) {
-      return { kind: 'error', message: 'Invalid local product image path.' };
+    const candidateBaseDirs = isSrcAsset
+      ? [
+          path.resolve(__dirname, 'src', 'assets', 'images'),
+          path.resolve(__dirname, 'dist', 'src', 'assets', 'images'),
+        ]
+      : [path.resolve(__dirname, 'dist', 'assets')];
+    let realFilePath: string | null = null;
+    for (const baseDir of candidateBaseDirs) {
+      if (!fs.existsSync(baseDir)) continue;
+      const resolvedPath = path.resolve(baseDir, filename);
+      if (!resolvedPath.startsWith(baseDir + path.sep)) continue;
+      if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+        continue;
+      }
+      const realBaseDir = fs.realpathSync(baseDir);
+      const candidateReal = fs.realpathSync(resolvedPath);
+      if (candidateReal.startsWith(realBaseDir + path.sep)) {
+        realFilePath = candidateReal;
+        break;
+      }
     }
-    if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+    if (!realFilePath) {
       return { kind: 'error', message: 'Local product image file was not found.' };
-    }
-    const realBaseDir = fs.realpathSync(baseDir);
-    const realFilePath = fs.realpathSync(resolvedPath);
-    if (!realFilePath.startsWith(realBaseDir + path.sep)) {
-      return { kind: 'error', message: 'Invalid local product image path.' };
     }
     const buffer = fs.readFileSync(realFilePath);
     if (buffer.length === 0 || buffer.length > MAX_TELEGRAM_PHOTO_BYTES) {
@@ -295,13 +313,95 @@ interface CatalogSummaryItem {
   inStock: boolean;
 }
 
+let cachedOgProducts: { ts: number; items: OgProductRecord[] } = {
+  ts: 0,
+  items: [],
+};
+
+async function fetchPublicProductsForOg(): Promise<OgProductRecord[]> {
+  if (Date.now() - cachedOgProducts.ts < 45_000 && cachedOgProducts.items.length > 0) {
+    return cachedOgProducts.items;
+  }
+
+  const supabaseUrl = (
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    SUPABASE_URL
+  ).trim();
+  const supabaseAnonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    SUPABASE_ANON_KEY
+  ).trim();
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return cachedOgProducts.items;
+  }
+
+  try {
+    const client = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await client
+      .from('products')
+      .select('id, name, price, description, image_url, images, is_active')
+      .limit(300);
+
+    if (error || !Array.isArray(data)) {
+      return cachedOgProducts.items;
+    }
+
+    const mapped = data
+      .map((row) => normalizeSupabaseProductRow(row as Record<string, unknown>))
+      .filter((item): item is OgProductRecord => item !== null);
+    cachedOgProducts = { ts: Date.now(), items: mapped };
+    return mapped;
+  } catch {
+    return cachedOgProducts.items;
+  }
+}
+
+function resolvePublicHttpsOrigin(req: express.Request): string {
+  const hostHeader = (
+    (req.headers['x-forwarded-host'] as string | undefined) ||
+    req.get('host') ||
+    ''
+  )
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+
+  if (!hostHeader || hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1')) {
+    return CANONICAL_STORE_ORIGIN;
+  }
+  if (hostHeader === 'gitvarieties.com' || hostHeader === 'www.gitvarieties.com') {
+    return CANONICAL_STORE_ORIGIN;
+  }
+  return `https://${hostHeader}`;
+}
+
 async function startServer() {
   const app = express();
+  const isProd = process.env.NODE_ENV === 'production';
+  const viteDevServer = !isProd
+    ? await (await import('vite')).createServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      })
+    : null;
 
   const allowedTelegramOrigins = new Set<string>([
     'https://gitvarieties.com',
     'https://www.gitvarieties.com',
+    'https://ais-dev-xntyoyrgd6c53bhrghymid-388105022223.europe-west2.run.app',
+    'https://ais-pre-xntyoyrgd6c53bhrghymid-388105022223.europe-west2.run.app',
   ]);
+  if (process.env.APP_URL) {
+    try {
+      allowedTelegramOrigins.add(new URL(process.env.APP_URL).origin);
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
   const applyTelegramCors = (
     req: express.Request,
     res: express.Response
@@ -641,13 +741,137 @@ Keep responses concise (2–4 short sentences or neat bullet points), warm, and 
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+  app.get(['/api/product-image/:slug', '/og-products/:slug'], async (req, res) => {
+    const rawSlug = String(req.params.slug ?? '').trim();
+    const products = await fetchPublicProductsForOg();
+    const matched = matchOgProductBySlug(rawSlug, products);
+
+    const sendDefaultOgImage = () => {
+      const candidates = [
+        path.resolve(__dirname, 'dist', 'og-image.jpg'),
+        path.resolve(__dirname, 'public', 'og-image.jpg'),
+      ];
+      for (const candidate of candidates) {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.sendFile(candidate);
+          return;
+        }
+      }
+      res.status(404).send('Product image not found.');
+    };
+
+    if (!matched || !matched.imageUrl) {
+      sendDefaultOgImage();
+      return;
+    }
+
+    const decoded = decodeBase64DataImage(matched.imageUrl);
+    if (decoded) {
+      res.setHeader('Content-Type', decoded.mime);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(Buffer.from(decoded.buffer));
+      return;
+    }
+
+    const cleanImg = matched.imageUrl.trim();
+    if (cleanImg.startsWith('https://')) {
+      try {
+        const parsed = new URL(cleanImg);
+        if (!isDisallowedRemoteHostname(parsed.hostname)) {
+          res.redirect(302, parsed.toString());
+          return;
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    const cleanAssetPath = cleanImg.split(/[?#]/)[0];
+    if (
+      cleanAssetPath.startsWith('/src/assets/images/') ||
+      cleanAssetPath.startsWith('/assets/')
+    ) {
+      const isSrcAsset = cleanAssetPath.startsWith('/src/assets/images/');
+      const prefix = isSrcAsset ? '/src/assets/images/' : '/assets/';
+      const filename = cleanAssetPath.slice(prefix.length);
+      if (SAFE_ASSET_FILENAME_RE.test(filename)) {
+        const baseDirs = isSrcAsset
+          ? [
+              path.resolve(__dirname, 'src', 'assets', 'images'),
+              path.resolve(__dirname, 'dist', 'src', 'assets', 'images'),
+            ]
+          : [path.resolve(__dirname, 'dist', 'assets')];
+        for (const baseDir of baseDirs) {
+          if (!fs.existsSync(baseDir)) continue;
+          const resolved = path.resolve(baseDir, filename);
+          if (!resolved.startsWith(baseDir + path.sep)) continue;
+          if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) continue;
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.sendFile(resolved);
+          return;
+        }
+      }
+    }
+
+    sendDefaultOgImage();
+  });
+
+  app.get('/product/:slug', async (req, res, next) => {
+    try {
+      const distIndex = path.resolve(__dirname, 'dist', 'index.html');
+      const devIndex = path.resolve(__dirname, 'index.html');
+      const templatePath = isProd ? distIndex : devIndex;
+      if (!fs.existsSync(templatePath)) {
+        next();
+        return;
+      }
+
+      let html = fs.readFileSync(templatePath, 'utf-8');
+      if (viteDevServer) {
+        html = await viteDevServer.transformIndexHtml(req.originalUrl, html);
+      }
+
+      const rawSlug = String(req.params.slug ?? '').trim();
+      const shareOrigin = resolvePublicHttpsOrigin(req);
+      const products = await fetchPublicProductsForOg();
+      const matched = matchOgProductBySlug(rawSlug, products);
+
+      if (matched) {
+        const slug = slugifyProductName(matched.name, matched.id);
+        let ogImageUrl = `${shareOrigin}/og-image.jpg`;
+        const rawImg = matched.imageUrl.trim();
+        if (rawImg.startsWith('https://')) {
+          try {
+            const parsed = new URL(rawImg);
+            if (!isDisallowedRemoteHostname(parsed.hostname)) {
+              ogImageUrl = parsed.toString();
+            }
+          } catch {
+            // keep default og-image.jpg
+          }
+        } else if (rawImg.startsWith('data:image/')) {
+          ogImageUrl = `${shareOrigin}/api/product-image/${encodeURIComponent(slug)}.jpg`;
+        } else if (rawImg.startsWith('/')) {
+          ogImageUrl = `${shareOrigin}${rawImg}`;
+        }
+
+        const ogMeta = formatProductOgTags(matched, {
+          shareOrigin,
+          ogImageUrl,
+        });
+        html = injectProductOgIntoHtml(html, ogMeta);
+      }
+
+      res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
+    } catch {
+      next();
+    }
+  });
+
+  if (viteDevServer) {
+    app.use(viteDevServer.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));

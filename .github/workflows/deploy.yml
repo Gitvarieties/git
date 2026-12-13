@@ -45,8 +45,10 @@ jobs:
         uses: supabase/setup-cli@v1
         with:
           version: latest
-      - name: Deploy Telegram Edge Function
+      - name: Deploy Supabase Edge Functions
         if: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase functions deploy telegram-post --project-ref bwdmevecmimormzumqfo --no-verify-jwt
+        run: |
+          supabase functions deploy telegram-post --project-ref bwdmevecmimormzumqfo --no-verify-jwt
+          supabase functions deploy product-preview --project-ref bwdmevecmimormzumqfo --no-verify-jwt

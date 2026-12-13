@@ -92,7 +92,17 @@ export async function postNewProductToTelegram(
 ): Promise<TelegramPostResult> {
   try {
     const { data: sessionData } = await supabase.auth.getSession();
-    const accessToken = sessionData.session?.access_token?.trim();
+    let session = sessionData.session;
+    const expiresSoon =
+      typeof session?.expires_at === 'number' &&
+      session.expires_at * 1000 - Date.now() < 60_000;
+    if (session && expiresSoon) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      if (refreshed.session) {
+        session = refreshed.session;
+      }
+    }
+    const accessToken = session?.access_token?.trim();
     if (!accessToken) {
       return {
         posted: false,

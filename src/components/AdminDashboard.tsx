@@ -45,7 +45,10 @@ import {
   BOUTIQUE_GALLERY_PRESETS,
   formatNaira,
 } from '../data/initialProducts';
-import { compressImageToDataUrl } from '../lib/imageUtils';
+import {
+  compressImageToDataUrl,
+  uploadProductImagePreferStorage,
+} from '../lib/imageUtils';
 import {
   isDirectVideoUrl,
   parseProductVideo,
@@ -1106,13 +1109,23 @@ export function AdminDashboard({
       const filesToProcess = fileList.slice(0, remainingSlots);
       const compressedList: string[] = [];
       for (const file of filesToProcess) {
-        let compressed: string;
+        let uploadedOrCompressed: string;
         try {
-          compressed = await compressImageToDataUrl(file, 720, 0.74, 160000);
+          uploadedOrCompressed = await uploadProductImagePreferStorage(
+            file,
+            720,
+            0.74,
+            160000
+          );
         } catch {
-          compressed = await compressImageToDataUrl(file, 520, 0.62, 160000);
+          uploadedOrCompressed = await uploadProductImagePreferStorage(
+            file,
+            520,
+            0.62,
+            160000
+          );
         }
-        compressedList.push(compressed);
+        compressedList.push(uploadedOrCompressed);
       }
       setFormState((prev) => {
         const prevList =
@@ -1398,9 +1411,9 @@ export function AdminDashboard({
           setProductMsg(
             telegramResult.posted
               ? `Added "${finalProduct.name}" to Supabase, Storefront & Telegram channel.`
-              : `Added "${finalProduct.name}" to Supabase & Storefront. (Telegram post skipped: ${
-                  telegramResult.message || 'Not configured'
-                })`
+              : `Added "${finalProduct.name}" to Supabase & Storefront. Telegram post failed: ${
+                  telegramResult.message || 'Check Telegram Secrets in Settings.'
+                }`
           );
         }
       }

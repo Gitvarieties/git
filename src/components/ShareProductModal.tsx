@@ -79,9 +79,9 @@ export function ShareProductModal({ product, onClose }: ShareProductModalProps) 
         <div className="p-5 space-y-4">
           {/* Specific Product Preview */}
           <div className="flex items-center gap-3.5 p-3 rounded-xl bg-[#FAF8FB] border border-[#E8DFF0]">
-            {share.imageUrl && (
+            {(share.displayImageUrl || share.imageUrl) && (
               <img
-                src={share.imageUrl}
+                src={share.displayImageUrl || share.imageUrl}
                 alt={product.name}
                 referrerPolicy="no-referrer"
                 className="w-16 h-16 rounded-lg object-cover bg-[#F4EFF8] border border-[#E8DFF0] shrink-0"

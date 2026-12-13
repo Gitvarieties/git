@@ -1,3 +1,5 @@
+import { supabase } from './supabase';
+
 export async function compressImageToDataUrl(
   file: File,
   maxDim = 800,
@@ -51,3 +53,77 @@ export async function compressImageToDataUrl(
 
   return compressedUrl;
 }
+
+const STORAGE_IMAGE_BUCKETS = [
+  'product-images',
+  'products',
+  'images',
+  'media',
+];
+
+async function tryUploadDataUrlToSupabaseStorage(
+  dataUrl: string,
+  originalFileName: string
+): Promise<string | null> {
+  try {
+    const response = await fetch(dataUrl);
+    const blob = await response.blob();
+    if (!blob.type.startsWith('image/')) return null;
+
+    const cleanStem = originalFileName
+      .replace(/\.[^.]+$/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'product';
+    const objectPath = `catalog/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}-${cleanStem}.jpg`;
+
+    for (const bucket of STORAGE_IMAGE_BUCKETS) {
+      const { data, error } = await supabase.storage
+        .from(bucket)
+        .upload(objectPath, blob, {
+          contentType: 'image/jpeg',
+          cacheControl: '31536000',
+          upsert: false,
+        });
+
+      if (!error && data?.path) {
+        const { data: pubData } = supabase.storage
+          .from(bucket)
+          .getPublicUrl(data.path);
+        const publicUrl = String(pubData?.publicUrl ?? '').trim();
+        if (
+          publicUrl.startsWith('https://') &&
+          !publicUrl.includes('localhost')
+        ) {
+          return publicUrl;
+        }
+      }
+    }
+  } catch {
+    // Storage bucket unavailable; fall back to compressed Data URL
+  }
+  return null;
+}
+
+export async function uploadProductImagePreferStorage(
+  file: File,
+  maxDim = 720,
+  quality = 0.74,
+  maxLength = 160000
+): Promise<string> {
+  const compressed = await compressImageToDataUrl(
+    file,
+    maxDim,
+    quality,
+    maxLength
+  );
+  const publicUrl = await tryUploadDataUrlToSupabaseStorage(
+    compressed,
+    file.name
+  );
+  return publicUrl || compressed;
+}
+

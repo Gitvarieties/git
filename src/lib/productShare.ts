@@ -69,29 +69,52 @@ export function findProductBySlug(
   return null;
 }
 
+const PRODUCTION_ORIGIN = 'https://gitvarieties.com';
+const FALLBACK_OG_IMAGE_URL = `${PRODUCTION_ORIGIN}/og-image.jpg`;
+
+function isLocalHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '0.0.0.0' ||
+    lower === '[::1]' ||
+    lower.endsWith('.local')
+  );
+}
+
 export function getProductShareOrigin(): string {
   if (typeof window === 'undefined') {
-    return 'https://gitvarieties.com';
+    return PRODUCTION_ORIGIN;
   }
   const host = window.location.hostname.toLowerCase();
-  if (host === 'gitvarieties.com' || host === 'www.gitvarieties.com') {
-    return 'https://gitvarieties.com';
+  if (
+    host === 'gitvarieties.com' ||
+    host === 'www.gitvarieties.com' ||
+    isLocalHostname(host) ||
+    window.location.protocol !== 'https:'
+  ) {
+    return PRODUCTION_ORIGIN;
   }
   return window.location.origin;
 }
 
-export function getProductShareUrl(product: Pick<Product, 'id' | 'name'>): string {
+export function getProductShareUrl(
+  product: Pick<Product, 'id' | 'name'>
+): string {
   const slug = getProductSlug(product);
-  return `${getProductShareOrigin()}/product/${encodeURIComponent(slug)}`;
+  return `${getProductShareOrigin()}/product/${encodeURIComponent(
+    slug
+  )}?buy_now=true`;
 }
 
-export function getAbsoluteProductImageUrl(imageUrl: string): string {
+export function getDisplayProductImageUrl(imageUrl: string): string {
   const trimmed = String(imageUrl ?? '').trim();
-  if (!trimmed) return '';
+  if (!trimmed) return FALLBACK_OG_IMAGE_URL;
   if (
     trimmed.startsWith('http://') ||
     trimmed.startsWith('https://') ||
-    trimmed.startsWith('data:')
+    trimmed.startsWith('data:image/')
   ) {
     return trimmed;
   }
@@ -99,20 +122,80 @@ export function getAbsoluteProductImageUrl(imageUrl: string): string {
     const pathPart = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
     return `${window.location.origin}${pathPart}`;
   }
-  return trimmed;
+  return `${PRODUCTION_ORIGIN}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+}
+
+export function getAbsoluteProductImageUrl(
+  imageUrl: string,
+  product?: Pick<Product, 'id' | 'name'>
+): string {
+  const trimmed = String(imageUrl ?? '').trim();
+  if (!trimmed) return FALLBACK_OG_IMAGE_URL;
+
+  if (trimmed.startsWith('https://')) {
+    try {
+      const parsed = new URL(trimmed);
+      if (!isLocalHostname(parsed.hostname)) {
+        return parsed.toString();
+      }
+    } catch {
+      return FALLBACK_OG_IMAGE_URL;
+    }
+    return FALLBACK_OG_IMAGE_URL;
+  }
+
+  if (trimmed.startsWith('http://')) {
+    try {
+      const parsed = new URL(trimmed);
+      if (!isLocalHostname(parsed.hostname)) {
+        parsed.protocol = 'https:';
+        return parsed.toString();
+      }
+    } catch {
+      return FALLBACK_OG_IMAGE_URL;
+    }
+    return FALLBACK_OG_IMAGE_URL;
+  }
+
+  const shareOrigin = getProductShareOrigin();
+
+  if (trimmed.startsWith('data:image/')) {
+    if (product) {
+      const slug = getProductSlug(product);
+      if (slug) {
+        if (shareOrigin === PRODUCTION_ORIGIN) {
+          return `${PRODUCTION_ORIGIN}/og-products/${encodeURIComponent(
+            slug
+          )}.jpg`;
+        }
+        return `${shareOrigin}/api/product-image/${encodeURIComponent(
+          slug
+        )}.jpg`;
+      }
+    }
+    return FALLBACK_OG_IMAGE_URL;
+  }
+
+  if (trimmed.startsWith('data:')) {
+    return FALLBACK_OG_IMAGE_URL;
+  }
+
+  const pathPart = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `${shareOrigin}${pathPart}`;
 }
 
 export function buildProductSharePayload(product: Product) {
   const url = getProductShareUrl(product);
   const priceText = formatNaira(product.priceNgn);
-  const title = `${product.name} (${priceText})`;
+  const title = `${product.name} - ${priceText} | Git Varieties`;
   const text = `${PRODUCT_SHARE_MESSAGE}\n${product.name} — ${priceText}`;
   return {
     title,
     text,
     url,
     priceText,
-    imageUrl: getAbsoluteProductImageUrl(product.imageUrl),
+    imageUrl: getAbsoluteProductImageUrl(product.imageUrl, product),
+    displayImageUrl: getDisplayProductImageUrl(product.imageUrl),
     whatsappShareUrl: `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`,
     facebookShareUrl: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
       url
@@ -142,7 +225,7 @@ export function buildAskQuestionWhatsAppUrl(
 async function tryBuildProductImageFile(
   product: Product
 ): Promise<File | null> {
-  const src = getAbsoluteProductImageUrl(product.imageUrl);
+  const src = getDisplayProductImageUrl(product.imageUrl);
   if (!src || typeof File === 'undefined') return null;
 
   // Only attempt instant or same-origin/data fetch so transient user gesture is preserved

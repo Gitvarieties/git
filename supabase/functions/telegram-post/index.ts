@@ -30,7 +30,8 @@ function getCorsHeaders(origin: string | null): Record<string, string> {
 
   const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Headers':
+      'authorization, x-client-info, apikey, content-type',
     Vary: 'Origin',
   };
   if (origin && allowed.has(origin)) {
@@ -75,6 +76,57 @@ function buildProductSlug(id: string, name: string): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || 'item'
   );
+}
+
+function parsePriceAmount(raw: unknown): number {
+  if (typeof raw === 'number') return Math.round(raw);
+  if (typeof raw === 'string') {
+    const cleaned = raw.replace(/[^0-9.]/g, '');
+    return cleaned ? Math.round(Number(cleaned)) : NaN;
+  }
+  return NaN;
+}
+
+function resolveSafeProductUrl(raw: unknown, id: string, name: string): string {
+  const fallback = `${CANONICAL_STORE_ORIGIN}/product/${encodeURIComponent(
+    buildProductSlug(id, name)
+  )}`;
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    const parsed = new URL(raw.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      !parsed.username &&
+      !parsed.password &&
+      (host === 'gitvarieties.com' || host === 'www.gitvarieties.com')
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
+function resolveSafeWhatsAppUrl(raw: unknown, name: string): string {
+  const fallback = `https://wa.me/${STORE_WHATSAPP_NUMBER}?text=${encodeURIComponent(
+    `I want to order ${name}`
+  )}`;
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    const parsed = new URL(raw.trim());
+    if (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'wa.me' &&
+      parsed.pathname.replace(/^\/+|\/+$/g, '') === STORE_WHATSAPP_NUMBER
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
 }
 
 function buildTelegramProductCaption(
@@ -135,11 +187,7 @@ function isDisallowedRemoteHostname(rawHost: string): boolean {
     );
   }
 
-  if (host.includes(':')) {
-    return true;
-  }
-
-  if (/^(0x[0-9a-f]+|\d+)$/i.test(host)) {
+  if (host.includes(':') || /^(0x[0-9a-f]+|\d+)$/i.test(host)) {
     return true;
   }
 
@@ -334,9 +382,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
   let body: {
     id?: unknown;
     name?: unknown;
+    price?: unknown;
     priceNgn?: unknown;
     description?: unknown;
+    image_url?: unknown;
     imageUrl?: unknown;
+    product_url?: unknown;
+    whatsapp_link?: unknown;
   };
   try {
     body = JSON.parse(rawText);
@@ -354,7 +406,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ error: 'Valid product name is required.' }, 400, origin);
   }
 
-  const priceNgn = Math.round(Number(body?.priceNgn));
+  const priceNgn = parsePriceAmount(body?.priceNgn ?? body?.price);
   if (!Number.isFinite(priceNgn) || priceNgn <= 0 || priceNgn > 50000000) {
     return jsonResponse({ error: 'Valid product price is required.' }, 400, origin);
   }
@@ -363,8 +415,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     typeof body?.description === 'string'
       ? body.description.trim().slice(0, 500)
       : '';
-  const imageUrl =
-    typeof body?.imageUrl === 'string' ? body.imageUrl.trim() : '';
+  const rawImage = body?.imageUrl ?? body?.image_url;
+  const imageUrl = typeof rawImage === 'string' ? rawImage.trim() : '';
 
   const resolvedPhoto = resolveTelegramPhoto(imageUrl);
   if (resolvedPhoto.kind === 'error') {
@@ -373,11 +425,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const priceText = `₦${new Intl.NumberFormat('en-NG').format(priceNgn)}`;
   const caption = buildTelegramProductCaption(name, priceText, description);
-  const slug = buildProductSlug(id, name);
-  const whatsappUrl = `https://wa.me/${STORE_WHATSAPP_NUMBER}?text=${encodeURIComponent(
-    `I want to order ${name}`
-  )}`;
-  const productPageUrl = `${CANONICAL_STORE_ORIGIN}/product/${encodeURIComponent(slug)}`;
+  const whatsappUrl = resolveSafeWhatsAppUrl(body?.whatsapp_link, name);
+  const productPageUrl = resolveSafeProductUrl(body?.product_url, id, name);
   const replyMarkup = {
     inline_keyboard: [
       [{ text: '🛒 Order on WhatsApp', url: whatsappUrl }],
@@ -433,11 +482,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ error: safeDesc }, 502, origin);
     }
 
-    return jsonResponse(
-      { ok: true, messageId: tgData.result?.message_id ?? null },
-      200,
-      origin
-    );
+    return jsonResponse({ ok: true }, 200, origin);
   } catch (err) {
     const isTimeout = err instanceof Error && err.name === 'AbortError';
     return jsonResponse(

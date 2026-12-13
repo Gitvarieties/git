@@ -2,3 +2,6 @@ project_id = "bwdmevecmimormzumqfo"
 
 [functions.telegram-post]
 verify_jwt = false
+
+[functions.product-preview]
+verify_jwt = false
