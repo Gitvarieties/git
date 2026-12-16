@@ -302,13 +302,12 @@ export function CartDrawer({
         receiptFileName,
         hasConfirmedTransfer,
       });
-      try {
-        await sendOrderConfirmationEmails({
-          ...order,
-          customerEmail: (order.customerEmail || resolvedUserEmail).trim(),
-        });
-      } catch (emailErr) {
-        console.error('[send-order-email] checkout error:', emailErr);
+      const emailResult = await sendOrderConfirmationEmails({
+        ...order,
+        customerEmail: (order.customerEmail || resolvedUserEmail).trim(),
+      });
+      if (!emailResult.ok) {
+        console.error('[send-order-email] checkout email delivery failed:', emailResult);
       }
       setConfirmedOrder(order);
       setStep('confirmed');

@@ -193,70 +193,96 @@ export async function sendOrderConfirmationEmails(
   order: Order
 ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   if (wasOrderEmailAlreadyDispatched(order.id)) {
+    console.log('send-order-email already dispatched for order:', order.id);
     return { ok: true };
   }
 
-  const customerEmail = (order.customerEmail ?? '').trim();
-  const cleanItems = order.items.map((item) => ({
-    name: item.name,
-    price: Math.max(1, Math.round(Number(item.price ?? item.priceNgn ?? 0))),
-    quantity: Math.max(1, Math.round(Number(item.quantity ?? 1))),
-    size: item.size ?? null,
-    color: item.color ?? null,
-  }));
+  const customerEmail = String(order.customerEmail ?? '').trim();
+  const cleanItems = (Array.isArray(order.items) ? order.items : []).map(
+    (item) => ({
+      name: String(item.name ?? 'Item').trim() || 'Item',
+      price: Math.max(1, Math.round(Number(item.price ?? item.priceNgn ?? 0))),
+      quantity: Math.max(1, Math.round(Number(item.quantity ?? 1))),
+      size: item.size != null && String(item.size).trim() ? String(item.size).trim() : null,
+      color: item.color != null && String(item.color).trim() ? String(item.color).trim() : null,
+    })
+  );
+
+  const body = {
+    order_id: String(order.id ?? ''),
+    order_number: String(order.orderNumber ?? ''),
+    customer_email: customerEmail,
+    customer_name: String(order.customerName ?? ''),
+    customer_phone: String(order.customerPhone ?? ''),
+    total: Number.isFinite(order.totalNgn)
+      ? Math.max(0, Math.round(order.totalNgn))
+      : 0,
+    items: cleanItems,
+    payment_method: 'Bank Transfer',
+    status: String(order.status ?? 'Awaiting Verification'),
+    address: String(order.deliveryAddress ?? ''),
+    city: String(order.city || order.state || ''),
+    source: 'frontend',
+  };
+
+  const endpoint = `${SUPABASE_URL.replace(
+    /\/+$/,
+    ''
+  )}/functions/v1/send-order-email`;
+
+  console.log('Calling send-order-email with', body);
 
   try {
-    const { data, error } = await supabase.functions.invoke('send-order-email', {
-      body: {
-        order_id: order.id,
-        order_number: order.orderNumber,
-        customer_email: customerEmail,
-        customer_name: order.customerName,
-        customer_phone: order.customerPhone,
-        total: order.totalNgn,
-        items: cleanItems,
-        payment_method: 'Bank Transfer',
-        status: order.status,
-        address: order.deliveryAddress,
-        city: order.city || order.state,
-        source: 'frontend',
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token =
+      sessionData.session?.access_token?.trim() || SUPABASE_ANON_KEY;
+
+    // Direct fetch omits X-Client-Info so preflight matches Edge Function Access-Control-Allow-Headers: authorization, apikey, content-type
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`,
       },
+      body: JSON.stringify(body),
     });
 
-    console.log('[send-order-email] invoke result:', {
-      orderId: order.id,
-      customerEmail,
+    const rawText = await res.text().catch(() => '');
+    let data: unknown = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = rawText || null;
+    }
+
+    const payloadError =
+      data && typeof data === 'object' && 'error' in data
+        ? String((data as { error?: unknown }).error ?? '')
+        : '';
+    const error =
+      !res.ok || (data && typeof data === 'object' && (data as { ok?: unknown }).ok === false)
+        ? payloadError || `send-order-email returned HTTP ${res.status}`
+        : null;
+
+    console.log('send-order-email result', {
+      status: res.status,
+      ok: res.ok,
       data,
       error,
     });
 
     if (error) {
-      return {
-        ok: false,
-        data,
-        error: error.message || 'send-order-email invocation failed',
-      };
-    }
-
-    const payload =
-      data && typeof data === 'object' ? (data as { ok?: boolean; error?: string }) : null;
-    if (payload?.ok === false) {
-      return {
-        ok: false,
-        data,
-        error: payload.error || 'send-order-email returned ok=false',
-      };
+      console.error('send-order-email failed:', { status: res.status, data, error });
+      return { ok: false, data, error };
     }
 
     markOrderEmailDispatched(order.id);
     return { ok: true, data };
   } catch (err) {
     const msg =
-      err instanceof Error ? err.message : 'Unable to invoke send-order-email.';
-    console.error('[send-order-email] invoke exception:', {
-      orderId: order.id,
-      error: msg,
-    });
+      err instanceof Error ? err.message : 'Unable to reach send-order-email.';
+    console.error('send-order-email result', { data: null, error: msg, rawError: err });
     return { ok: false, error: msg };
   }
 }
