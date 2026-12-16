@@ -19,7 +19,7 @@ import { formatNaira } from '../data/initialProducts';
 import { submitCustomerOrder, type StoreUser } from '../lib/storeService';
 import {
   broadcastNewOrderEvent,
-  sendAdminOrderEmail,
+  sendOrderConfirmationEmails,
 } from '../lib/orderNotifications';
 import {
   DEFAULT_STORE_SETTINGS,
@@ -302,11 +302,18 @@ export function CartDrawer({
         receiptFileName,
         hasConfirmedTransfer,
       });
+      try {
+        await sendOrderConfirmationEmails({
+          ...order,
+          customerEmail: (order.customerEmail || resolvedUserEmail).trim(),
+        });
+      } catch (emailErr) {
+        console.error('[send-order-email] checkout error:', emailErr);
+      }
       setConfirmedOrder(order);
       setStep('confirmed');
       onClearCart();
       onOrderCreated?.(order);
-      void sendAdminOrderEmail(order, storeSettings);
       broadcastNewOrderEvent(order);
       setCustomerName(resolvedProfileName);
       setCustomerPhone(resolvedProfilePhone);

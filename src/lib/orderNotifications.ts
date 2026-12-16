@@ -1,11 +1,5 @@
 import { formatNaira } from '../data/initialProducts';
-import {
-  ADMIN_EMAIL,
-  DEFAULT_STORE_SETTINGS,
-  normalizeOrderPipelineStage,
-  type Order,
-  type StoreSettings,
-} from '../types';
+import { normalizeOrderPipelineStage, type Order } from '../types';
 import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 
 const SEEN_ORDERS_KEY = 'git_varieties_seen_order_ids';
@@ -169,83 +163,6 @@ export function triggerBrowserOrderNotification(
   }
 }
 
-function formatOrderEmailBody(
-  order: Order,
-  storeSettings: StoreSettings = DEFAULT_STORE_SETTINGS
-): {
-  subject: string;
-  orderDateTime: string;
-  productsList: string;
-  fullAddress: string;
-  paymentSummary: string;
-  summaryMessage: string;
-} {
-  const orderDate = order.createdAt ? new Date(order.createdAt) : new Date();
-  const orderDateTime = orderDate.toLocaleString('en-NG', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-
-  const productsList = order.items
-    .map((item, index) => {
-      const unitPrice = Number(item.price ?? item.priceNgn ?? 0);
-      return `${index + 1}. ${item.name} — Qty: ${item.quantity} × ${formatNaira(
-        unitPrice
-      )} = ${formatNaira(unitPrice * item.quantity)}`;
-    })
-    .join('\n');
-
-  const fullAddress = [
-    order.deliveryAddress,
-    order.deliveryLocation,
-    order.state,
-    order.deliveryNote ? `Note: ${order.deliveryNote}` : '',
-  ]
-    .filter(Boolean)
-    .join(' | ');
-
-  const paymentSummary = `${storeSettings.paymentMethod || 'BANK TRANSFER'} (${
-    storeSettings.bankName || 'Moniepoint'
-  } - ${storeSettings.accountNumber || '5000723301'}) — Receipt: ${
-    order.receiptFileName || 'Uploaded'
-  }`;
-
-  const subject = `New Order ${order.orderNumber} (${formatNaira(
-    order.totalNgn
-  )}) — ${order.customerName}`;
-
-  const summaryMessage = [
-    `NEW ORDER RECEIVED — ${storeSettings.brandName}`,
-    `Order Number: ${order.orderNumber}`,
-    `Date & Time: ${orderDateTime}`,
-    ``,
-    `CUSTOMER DETAILS`,
-    `Name: ${order.customerName}`,
-    `Phone: ${order.customerPhone}`,
-    `Delivery Address: ${fullAddress}`,
-    ``,
-    `PRODUCTS ORDERED`,
-    productsList,
-    ``,
-    `Subtotal: ${formatNaira(order.subtotalNgn)}`,
-    `Delivery Fee: ${
-      order.deliveryFeeNgn === 0 ? 'FREE' : formatNaira(order.deliveryFeeNgn)
-    }`,
-    `TOTAL PRICE: ${formatNaira(order.totalNgn)}`,
-    `Payment Method: ${paymentSummary}`,
-    `Status: ${order.status}`,
-  ].join('\n');
-
-  return {
-    subject,
-    orderDateTime,
-    productsList,
-    fullAddress,
-    paymentSummary,
-    summaryMessage,
-  };
-}
-
 function wasOrderEmailAlreadyDispatched(orderId: string): boolean {
   try {
     const raw = localStorage.getItem(SENT_EMAIL_LOG_KEY);
@@ -272,50 +189,75 @@ function markOrderEmailDispatched(orderId: string): void {
   }
 }
 
-export async function sendAdminOrderEmail(
-  order: Order,
-  storeSettings: StoreSettings = DEFAULT_STORE_SETTINGS
-): Promise<boolean> {
+export async function sendOrderConfirmationEmails(
+  order: Order
+): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   if (wasOrderEmailAlreadyDispatched(order.id)) {
-    return true;
+    return { ok: true };
   }
 
-  const formatted = formatOrderEmailBody(order, storeSettings);
-  const endpoint = `https://formsubmit.co/ajax/${encodeURIComponent(
-    ADMIN_EMAIL
-  )}`;
+  const customerEmail = (order.customerEmail ?? '').trim();
+  const cleanItems = order.items.map((item) => ({
+    name: item.name,
+    price: Math.max(1, Math.round(Number(item.price ?? item.priceNgn ?? 0))),
+    quantity: Math.max(1, Math.round(Number(item.quantity ?? 1))),
+    size: item.size ?? null,
+    color: item.color ?? null,
+  }));
 
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+    const { data, error } = await supabase.functions.invoke('send-order-email', {
+      body: {
+        order_id: order.id,
+        order_number: order.orderNumber,
+        customer_email: customerEmail,
+        customer_name: order.customerName,
+        customer_phone: order.customerPhone,
+        total: order.totalNgn,
+        items: cleanItems,
+        payment_method: 'Bank Transfer',
+        status: order.status,
+        address: order.deliveryAddress,
+        city: order.city || order.state,
+        source: 'frontend',
       },
-      body: JSON.stringify({
-        _subject: formatted.subject,
-        _template: 'table',
-        _captcha: 'false',
-        'Order Number': order.orderNumber,
-        'Date & Time': formatted.orderDateTime,
-        'Customer Name': order.customerName,
-        'Customer Phone': order.customerPhone,
-        'Delivery Address': formatted.fullAddress,
-        'Products Ordered': formatted.productsList,
-        'Total Price': formatNaira(order.totalNgn),
-        'Payment Method': formatted.paymentSummary,
-        'Full Summary': formatted.summaryMessage,
-      }),
     });
 
-    if (res.ok) {
-      markOrderEmailDispatched(order.id);
-      return true;
+    console.log('[send-order-email] invoke result:', {
+      orderId: order.id,
+      customerEmail,
+      data,
+      error,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        data,
+        error: error.message || 'send-order-email invocation failed',
+      };
     }
-    return false;
-  } catch {
-    // Fail silently so customer checkout is never disrupted
-    return false;
+
+    const payload =
+      data && typeof data === 'object' ? (data as { ok?: boolean; error?: string }) : null;
+    if (payload?.ok === false) {
+      return {
+        ok: false,
+        data,
+        error: payload.error || 'send-order-email returned ok=false',
+      };
+    }
+
+    markOrderEmailDispatched(order.id);
+    return { ok: true, data };
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Unable to invoke send-order-email.';
+    console.error('[send-order-email] invoke exception:', {
+      orderId: order.id,
+      error: msg,
+    });
+    return { ok: false, error: msg };
   }
 }
 
