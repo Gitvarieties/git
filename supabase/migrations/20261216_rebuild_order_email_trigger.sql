@@ -1,6 +1,6 @@
 -- Clean rebuild of new-order email database trigger using pg_net
 -- 1. Enable pg_net extension if not already enabled
-CREATE EXTENSION IF NOT EXISTS pg_net;
+CREATE EXTENEXTENSIONEXTENSIONSION IF NOT EXISTS pg_net;
 
 -- 2. Remove ALL old email/notify/send-order triggers on public.orders and functions in public schema
 DO $$
@@ -10,14 +10,14 @@ DECLARE
 BEGIN
   FOR trg IN
     SELECT t.tgname
-    FROM pg_trigger t
+    FROM pg_trigger tlt
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
       AND c.relname = 'orders'
       AND NOT t.tgisinternal
       AND (
-        t.tgname ILIKE '%send%order%'
+        t.tgname ILIKE '%send%order%t
         OR t.tgname ILIKE '%notify%'
         OR t.tgname ILIKE '%email%'
       )
@@ -74,4 +74,4 @@ $$;
 CREATE TRIGGER on_order_inserted_send_email
   AFTER INSERT ON public.orders
   FOR EACH ROW
-  EXECUTE FUNCTION public.trigger_send_order_email();
+  EXECUTEXECUTEEXECUTEXECUTEEE FUNCTION public.trigger_send_order_email();

@@ -1,3 +1,4 @@
+// Git Varieties and Essentials Store — main storefront entry
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BellRing, Lock, X } from 'lucide-react';
 import { AboutPage } from './components/AboutPage';
