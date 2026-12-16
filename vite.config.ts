@@ -10,7 +10,13 @@ import {
   normalizeSupabaseProductRow,
   slugifyProductName,
 } from './src/lib/ogHtml';
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from './src/lib/supabase';
+
+const SUPABASE_URL =
+  process.env.VITE_SUPABASE_URL?.trim() ||
+  'https://bwdmevecmimormzumqfo.supabase.co';
+const SUPABASE_ANON_KEY =
+  process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
+  'sb_publishable_r156Ucr_KMnxbT9Ny1Trzg_Tzrr2UyZ';
 
 const rootDir = import.meta.dirname;
 const CANONICAL_STORE_ORIGIN = 'https://gitvarieties.com';
