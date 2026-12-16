@@ -73,9 +73,9 @@ import {
   playOrderAlertSound,
   requestBrowserOrderNotificationsPermission,
   SEEN_ORDERS_UPDATED_EVENT,
-  sendOrderStatusEmailNotification,
   triggerBrowserOrderNotification,
-} from '../lib/orderNotifications';
+} from '../lib/adminOrderAlerts';
+import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from '../lib/supabase';
 import {
   DEFAULT_BANNERS_CONFIG,
   DEFAULT_PAGES_CONTENT,
@@ -128,6 +128,61 @@ import {
   type StoreSettings,
   type UserProfile,
 } from '../types';
+
+async function sendOrderStatusEmailNotification(
+  orderId: string,
+  newStatus: string
+): Promise<{ ok: boolean; message?: string }> {
+  const endpoint = `${SUPABASE_URL.replace(
+    /\/+$/,
+    ''
+  )}/functions/v1/send-order-status-email`;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token =
+      sessionData.session?.access_token?.trim() || SUPABASE_ANON_KEY;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          order_id: orderId,
+          new_status: newStatus,
+        }),
+        signal: controller.signal,
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      } | null;
+      if (res.ok && json?.ok !== false) {
+        return { ok: true, message: json?.message };
+      }
+      return {
+        ok: false,
+        message:
+          json?.error ||
+          json?.message ||
+          `Email function returned status ${res.status}`,
+      };
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error ? err.message : 'Unable to reach email service.',
+    };
+  }
+}
 
 interface AdminDashboardProps {
   user: StoreUser | null;

@@ -17,10 +17,7 @@ import {
 } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
 import { submitCustomerOrder, type StoreUser } from '../lib/storeService';
-import {
-  broadcastNewOrderEvent,
-  sendOrderConfirmationEmails,
-} from '../lib/orderNotifications';
+import { broadcastNewOrderEvent } from '../lib/adminOrderAlerts';
 import {
   DEFAULT_STORE_SETTINGS,
   type CartItem,
@@ -302,13 +299,6 @@ export function CartDrawer({
         receiptFileName,
         hasConfirmedTransfer,
       });
-      const emailResult = await sendOrderConfirmationEmails({
-        ...order,
-        customerEmail: (order.customerEmail || resolvedUserEmail).trim(),
-      });
-      if (!emailResult.ok) {
-        console.error('[send-order-email] checkout email delivery failed:', emailResult);
-      }
       setConfirmedOrder(order);
       setStep('confirmed');
       onClearCart();

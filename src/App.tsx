@@ -62,7 +62,7 @@ import {
   playOrderAlertSound,
   SEEN_ORDERS_UPDATED_EVENT,
   triggerBrowserOrderNotification,
-} from './lib/orderNotifications';
+} from './lib/adminOrderAlerts';
 import {
   findProductBySlug,
   getAbsoluteProductImageUrl,
