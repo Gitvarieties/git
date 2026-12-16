@@ -73,6 +73,7 @@ import {
   playOrderAlertSound,
   requestBrowserOrderNotificationsPermission,
   SEEN_ORDERS_UPDATED_EVENT,
+  sendOrderStatusEmailNotification,
   triggerBrowserOrderNotification,
 } from '../lib/orderNotifications';
 import {
@@ -114,11 +115,13 @@ import {
   FASHION_SUBCATEGORIES,
   isBeautyCategoryName,
   isFashionCategoryName,
+  normalizeOrderPipelineStage,
   type AdminCustomerRecord,
   type BannersConfig,
   type CategoryShowcaseItem,
   type DeliveryZoneOption,
   type Order,
+  type OrderPipelineStage,
   type OrderStatus,
   type PagesContentConfig,
   type Product,
@@ -163,17 +166,14 @@ type AdminTab =
   | 'settings'
   | 'pages';
 
-type PipelineStatus =
-  | 'Pending'
-  | 'Confirmed'
-  | 'Shipped'
-  | 'Delivered'
-  | 'Cancelled';
+type PipelineStatus = OrderPipelineStage;
 
 const PIPELINE_STATUSES: PipelineStatus[] = [
-  'Pending',
-  'Confirmed',
+  'Awaiting Verification',
+  'Paid',
+  'Processing',
   'Shipped',
+  'Ready for Pickup',
   'Delivered',
   'Cancelled',
 ];
@@ -201,9 +201,12 @@ function loadOrderStatusOverrides(): Record<string, PipelineStatus> {
     const raw = localStorage.getItem(ORDER_STATUS_OVERRIDES_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, PipelineStatus>)
-      : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const normalized: Record<string, PipelineStatus> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      normalized[key] = normalizeOrderPipelineStage(String(val ?? ''));
+    }
+    return normalized;
   } catch {
     return {};
   }
@@ -222,48 +225,34 @@ function saveOrderStatusOverride(
   }
 }
 
-function normalizePipelineStatus(status: OrderStatus): PipelineStatus {
-  switch (status) {
-    case 'Confirmed':
-    case 'Confirmed - Preparing for Delivery':
-    case 'Processing':
-      return 'Confirmed';
-    case 'Shipped':
-    case 'dispatched':
-      return 'Shipped';
-    case 'Delivered':
-    case 'delivered':
-      return 'Delivered';
-    case 'Cancelled':
-    case 'cancelled':
-    case 'Payment Not Confirmed':
-      return 'Cancelled';
-    default:
-      return 'Pending';
+function clearOrderStatusOverride(orderId: string): void {
+  try {
+    const current = loadOrderStatusOverrides();
+    if (orderId in current) {
+      delete current[orderId];
+      localStorage.setItem(ORDER_STATUS_OVERRIDES_KEY, JSON.stringify(current));
+    }
+  } catch {
+    // Ignore storage issues
   }
 }
 
-function getNextPipelineStatus(status: PipelineStatus): PipelineStatus | null {
-  switch (status) {
-    case 'Pending':
-      return 'Confirmed';
-    case 'Confirmed':
-      return 'Shipped';
-    case 'Shipped':
-      return 'Delivered';
-    default:
-      return null;
-  }
+function normalizePipelineStatus(status: OrderStatus): PipelineStatus {
+  return normalizeOrderPipelineStage(status);
 }
 
 function getOrderStatusBadgeClasses(status: PipelineStatus): string {
   switch (status) {
     case 'Delivered':
       return 'bg-[#ECFDF5] text-[#0F766E] border border-[#A7F3D0]';
-    case 'Confirmed':
+    case 'Paid':
       return 'bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]';
+    case 'Processing':
+      return 'bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]';
     case 'Shipped':
       return 'bg-[#F4EFF8] text-[#5B21B6] border border-[#DDD1EE]';
+    case 'Ready for Pickup':
+      return 'bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D]';
     case 'Cancelled':
       return 'bg-[#FDF2F4] text-[#842029] border border-[#F5C2C7]';
     default:
@@ -387,6 +376,9 @@ export function AdminDashboard({
     );
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [orderActionMessage, setOrderActionMessage] = useState<string | null>(
+    null
+  );
   const [selectedOrderDetail, setSelectedOrderDetail] = useState<Order | null>(
     null
   );
@@ -519,7 +511,7 @@ export function AdminDashboard({
       ...localOrders.filter((o) => !cloudIdSet.has(o.id)),
     ];
     return merged.map((o) => {
-      const overridden = statusOverrides[o.id];
+      const overridden = cloudIdSet.has(o.id) ? undefined : statusOverrides[o.id];
       const markedSeen = o.adminSeen === true || currentSeen.has(o.id);
       return {
         ...o,
@@ -586,9 +578,15 @@ export function AdminDashboard({
 
   useEffect(() => {
     if (hasFrontendAdminAccess) {
-      void loadOrdersAndCustomers(undefined, false);
+      void loadOrdersAndCustomers(undefined, true);
     }
   }, [hasFrontendAdminAccess, hasCloudAdminAccess, user?.uid]);
+
+  useEffect(() => {
+    if (hasFrontendAdminAccess && activeTab === 'orders') {
+      void loadOrdersAndCustomers(undefined, true);
+    }
+  }, [activeTab]);
 
   const handleMarkOrderSeen = (orderId: string) => {
     const nextSeen = markOrderIdSeenLocal(orderId);
@@ -969,8 +967,22 @@ export function AdminDashboard({
   }, [newOrdersCount, onNewOrdersCountChange]);
 
   const filteredOrders = useMemo(() => {
-    const q = orderSearch.trim().toLowerCase();
+    const rawQ = orderSearch.trim().toLowerCase().replace(/^#+/, '');
+    const compactQ = rawQ.replace(/[^a-z0-9]/g, '');
+
     return orders.filter((o) => {
+      if (!rawQ) {
+        const isNew = isOrderNewForAdmin(o, seenOrderIds);
+        if (orderReadFilter === 'new' && !isNew) return false;
+        if (orderReadFilter === 'seen' && isNew) return false;
+
+        const pipelineStatus = normalizePipelineStatus(o.status);
+        if (orderStatusFilter !== 'All' && pipelineStatus !== orderStatusFilter) {
+          return false;
+        }
+        return true;
+      }
+
       const isNew = isOrderNewForAdmin(o, seenOrderIds);
       if (orderReadFilter === 'new' && !isNew) return false;
       if (orderReadFilter === 'seen' && isNew) return false;
@@ -979,13 +991,37 @@ export function AdminDashboard({
       if (orderStatusFilter !== 'All' && pipelineStatus !== orderStatusFilter) {
         return false;
       }
-      if (!q) return true;
-      return (
-        o.customerName.toLowerCase().includes(q) ||
-        o.orderNumber.toLowerCase().includes(q) ||
-        o.id.toLowerCase().includes(q) ||
-        o.customerPhone.toLowerCase().includes(q)
-      );
+
+      const idLower = String(o.id ?? '').toLowerCase();
+      const orderNumLower = String(o.orderNumber ?? '').toLowerCase();
+      const phoneLower = String(o.customerPhone ?? '').toLowerCase();
+      const itemsText = o.items
+        .map((it) => String(it.name ?? ''))
+        .join(' ')
+        .toLowerCase();
+
+      if (
+        idLower.includes(rawQ) ||
+        orderNumLower.includes(rawQ) ||
+        o.customerName.toLowerCase().includes(rawQ) ||
+        phoneLower.includes(rawQ) ||
+        (o.customerEmail ?? '').toLowerCase().includes(rawQ) ||
+        o.deliveryAddress.toLowerCase().includes(rawQ) ||
+        o.state.toLowerCase().includes(rawQ) ||
+        itemsText.includes(rawQ)
+      ) {
+        return true;
+      }
+
+      if (compactQ) {
+        return (
+          idLower.replace(/[^a-z0-9]/g, '').includes(compactQ) ||
+          orderNumLower.replace(/[^a-z0-9]/g, '').includes(compactQ) ||
+          phoneLower.replace(/[^a-z0-9]/g, '').includes(compactQ)
+        );
+      }
+
+      return false;
     });
   }, [orders, orderSearch, orderStatusFilter, orderReadFilter, seenOrderIds]);
 
@@ -1463,34 +1499,171 @@ export function AdminDashboard({
 
   const handleOrderStatusChange = async (
     orderId: string,
-    newStatus: PipelineStatus
+    action: 'confirm-paid' | PipelineStatus
   ) => {
     setUpdatingOrderId(orderId);
+    setOrderActionMessage(null);
+    const finalStatus: PipelineStatus =
+      action === 'confirm-paid' ? 'Processing' : action;
+
     try {
+      let cloudUpdated = false;
       if (hasCloudAdminAccess) {
         try {
-          await updateOrderStatusInStore(orderId, newStatus);
+          if (action === 'confirm-paid') {
+            await updateOrderStatusInStore(orderId, 'Paid');
+            await updateOrderStatusInStore(orderId, 'Processing');
+          } else {
+            await updateOrderStatusInStore(orderId, finalStatus);
+          }
+          cloudUpdated = true;
         } catch {
-          // Fallback smoothly
+          cloudUpdated = false;
         }
       }
+
       const nextSeen = markOrderIdSeenLocal(orderId);
       setSeenOrderIds(new Set(nextSeen));
-      saveOrderStatusOverride(orderId, newStatus);
-      updateLocalOrderStatus(orderId, newStatus);
+      if (cloudUpdated) {
+        clearOrderStatusOverride(orderId);
+      } else {
+        saveOrderStatusOverride(orderId, finalStatus);
+      }
+      updateLocalOrderStatus(orderId, finalStatus);
       setOrders((prev) =>
         prev.map((o) =>
-          o.id === orderId ? { ...o, status: newStatus, adminSeen: true } : o
+          o.id === orderId ? { ...o, status: finalStatus, adminSeen: true } : o
         )
       );
       setSelectedOrderDetail((prev) =>
         prev && prev.id === orderId
-          ? { ...prev, status: newStatus, adminSeen: true }
+          ? { ...prev, status: finalStatus, adminSeen: true }
           : prev
+      );
+      setPreviewReceiptOrder((prev) =>
+        prev && prev.id === orderId
+          ? { ...prev, status: finalStatus, adminSeen: true }
+          : prev
+      );
+
+      // Call send-order-status-email with { order_id, new_status } after updating orders.status
+      const emailRes = await sendOrderStatusEmailNotification(
+        orderId,
+        finalStatus
+      );
+      setOrderActionMessage(
+        action === 'confirm-paid'
+          ? `Payment confirmed (Paid) → Order moved to Processing.${
+              emailRes.ok ? ' Status notification triggered.' : ''
+            }`
+          : `Order updated to ${finalStatus}.${
+              emailRes.ok ? ' Status notification triggered.' : ''
+            }`
       );
     } finally {
       setUpdatingOrderId(null);
     }
+  };
+
+  const renderAdminOrderNextButtons = (
+    order: Order,
+    onAfterClick?: () => void
+  ) => {
+    const currentStage = normalizePipelineStatus(order.status);
+    const busy = updatingOrderId === order.id;
+
+    if (currentStage === 'Awaiting Verification') {
+      return (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            void handleOrderStatusChange(order.id, 'confirm-paid');
+            onAfterClick?.();
+          }}
+          className="h-8 px-3 rounded-lg bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+        >
+          <Check className="w-3.5 h-3.5" />
+          <span>{busy ? 'Updating...' : 'Confirm Payment → Paid'}</span>
+        </button>
+      );
+    }
+
+    if (currentStage === 'Paid') {
+      return (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            void handleOrderStatusChange(order.id, 'Processing');
+            onAfterClick?.();
+          }}
+          className="h-8 px-3 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+        >
+          <ArrowRight className="w-3.5 h-3.5" />
+          <span>{busy ? 'Updating...' : 'Move to Processing'}</span>
+        </button>
+      );
+    }
+
+    if (currentStage === 'Processing') {
+      return (
+        <div className="inline-flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              void handleOrderStatusChange(order.id, 'Shipped');
+              onAfterClick?.();
+            }}
+            className="h-8 px-3 rounded-lg bg-[#5B21B6] hover:bg-[#4C1D95] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <ArrowRight className="w-3 h-3" />
+            <span>Mark as Shipped</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              void handleOrderStatusChange(order.id, 'Ready for Pickup');
+              onAfterClick?.();
+            }}
+            className="h-8 px-3 rounded-lg bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <ArrowRight className="w-3 h-3" />
+            <span>Mark as Ready for Pickup</span>
+          </button>
+        </div>
+      );
+    }
+
+    if (currentStage === 'Shipped' || currentStage === 'Ready for Pickup') {
+      return (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            void handleOrderStatusChange(order.id, 'Delivered');
+            onAfterClick?.();
+          }}
+          className="h-8 px-3 rounded-lg bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+        >
+          <CheckCheck className="w-3.5 h-3.5" />
+          <span>{busy ? 'Updating...' : 'Mark as Delivered'}</span>
+        </button>
+      );
+    }
+
+    if (currentStage === 'Delivered') {
+      return (
+        <span className="text-xs font-semibold text-[#0F766E] inline-flex items-center gap-1">
+          <CheckCheck className="w-3.5 h-3.5" />
+          <span>Completed</span>
+        </span>
+      );
+    }
+
+    return null;
   };
 
   /* ======================== CATEGORIES HANDLERS ======================== */
@@ -2986,6 +3159,20 @@ export function AdminDashboard({
           {/* ================= 2. ORDERS SECTION ================= */}
           {activeTab === 'orders' && (
             <div className="space-y-5">
+              {orderActionMessage && (
+                <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-xs font-semibold text-[#0F766E] flex items-center justify-between gap-2">
+                  <span>{orderActionMessage}</span>
+                  <button
+                    type="button"
+                    onClick={() => setOrderActionMessage(null)}
+                    className="text-[#0F766E] hover:opacity-75 cursor-pointer"
+                    aria-label="Dismiss order status notice"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               <div className="bg-white border border-[#E8DFF0] rounded-xl p-4 sm:p-5 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="relative flex-1 max-w-md">
@@ -2994,7 +3181,7 @@ export function AdminDashboard({
                       type="search"
                       value={orderSearch}
                       onChange={(e) => setOrderSearch(e.target.value)}
-                      placeholder="Search by customer name or Order ID (e.g. GV-1024)..."
+                      placeholder="Search by Order ID (e.g. HOO-xxx, GV-1024), name, or phone..."
                       aria-label="Search orders by customer name or order ID"
                       className="w-full h-10 pl-9 pr-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
                     />
@@ -3107,8 +3294,8 @@ export function AdminDashboard({
                   Loading customer orders...
                 </div>
               ) : filteredOrders.length === 0 ? (
-                <div className="bg-white border border-[#E8DFF0] rounded-xl p-10 text-center">
-                  <p className="font-display text-lg font-semibold text-[#1E122B] mb-1">
+                <div className="bg-white border border-[#E8DFF0] rounded-xl p-10 text-center space-y-3">
+                  <p className="font-display text-lg font-semibold text-[#1E122B]">
                     {orders.length === 0 ? 'No orders yet' : 'No matching orders'}
                   </p>
                   <p className="text-sm text-[#57486B]">
@@ -3116,6 +3303,19 @@ export function AdminDashboard({
                       ? 'Orders placed through Checkout & Payment will appear here.'
                       : 'Try clearing your search or status filter.'}
                   </p>
+                  {orders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSearch('');
+                        setOrderStatusFilter('All');
+                        setOrderReadFilter('all');
+                      }}
+                      className="px-4 py-2 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] cursor-pointer"
+                    >
+                      Show All Orders
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="bg-white border border-[#E8DFF0] rounded-xl overflow-hidden">
@@ -3127,9 +3327,7 @@ export function AdminDashboard({
                           <th className="py-3.5 px-4">Customer</th>
                           <th className="py-3.5 px-4">Location / State</th>
                           <th className="py-3.5 px-4 text-right">Total (₦)</th>
-                          <th className="py-3.5 px-4">
-                            Status (Pending → Delivered)
-                          </th>
+                          <th className="py-3.5 px-4">Status &amp; Next Action</th>
                           <th className="py-3.5 px-4 text-right">Actions</th>
                         </tr>
                       </thead>
@@ -3138,7 +3336,6 @@ export function AdminDashboard({
                           const currentStage = normalizePipelineStatus(
                             order.status
                           );
-                          const nextStage = getNextPipelineStatus(currentStage);
                           const isOrderNew = isOrderNewForAdmin(
                             order,
                             seenOrderIds
@@ -3195,50 +3392,16 @@ export function AdminDashboard({
                               <td className="py-3.5 px-4 text-right font-bold text-[#1E122B] tabular-nums whitespace-nowrap">
                                 {formatNaira(order.totalNgn)}
                               </td>
-                              <td className="py-3.5 px-4 whitespace-nowrap">
-                                <div className="inline-flex items-center gap-2">
-                                  <select
-                                    aria-label={`Update status for ${order.orderNumber}`}
-                                    disabled={updatingOrderId === order.id}
-                                    value={currentStage}
-                                    onChange={(e) =>
-                                      void handleOrderStatusChange(
-                                        order.id,
-                                        e.target.value as PipelineStatus
-                                      )
-                                    }
-                                    className={`h-9 px-2.5 text-xs font-semibold rounded-lg focus:outline-none focus:border-[#5B21B6] ${getOrderStatusBadgeClasses(
+                              <td className="py-3.5 px-4">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`px-2.5 py-1 text-xs font-semibold rounded-full whitespace-nowrap ${getOrderStatusBadgeClasses(
                                       currentStage
                                     )}`}
                                   >
-                                    {PIPELINE_STATUSES.map((st) => (
-                                      <option
-                                        key={st}
-                                        value={st}
-                                        className="bg-white text-[#1E122B]"
-                                      >
-                                        {st}
-                                      </option>
-                                    ))}
-                                  </select>
-
-                                  {nextStage && (
-                                    <button
-                                      type="button"
-                                      disabled={updatingOrderId === order.id}
-                                      onClick={() =>
-                                        void handleOrderStatusChange(
-                                          order.id,
-                                          nextStage
-                                        )
-                                      }
-                                      className="h-8 px-2.5 rounded-md bg-[#F4EFF8] hover:bg-[#EDE4F5] text-[#5B21B6] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                      title={`Advance status to ${nextStage}`}
-                                    >
-                                      <ArrowRight className="w-3 h-3" />
-                                      <span>{nextStage}</span>
-                                    </button>
-                                  )}
+                                    {currentStage}
+                                  </span>
+                                  {renderAdminOrderNextButtons(order)}
                                 </div>
                               </td>
                               <td className="py-3.5 px-4 text-right whitespace-nowrap">
@@ -4725,30 +4888,13 @@ export function AdminDashboard({
                   </p>
                 </div>
 
-                <select
-                  aria-label="Change order status"
-                  disabled={updatingOrderId === selectedOrderDetail.id}
-                  value={normalizePipelineStatus(selectedOrderDetail.status)}
-                  onChange={(e) =>
-                    void handleOrderStatusChange(
-                      selectedOrderDetail.id,
-                      e.target.value as PipelineStatus
-                    )
-                  }
-                  className={`h-9 px-3 text-xs font-semibold rounded-lg focus:outline-none ${getOrderStatusBadgeClasses(
+                <span
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-full ${getOrderStatusBadgeClasses(
                     normalizePipelineStatus(selectedOrderDetail.status)
                   )}`}
                 >
-                  {PIPELINE_STATUSES.map((st) => (
-                    <option
-                      key={st}
-                      value={st}
-                      className="bg-white text-[#1E122B]"
-                    >
-                      {st}
-                    </option>
-                  ))}
-                </select>
+                  {normalizePipelineStatus(selectedOrderDetail.status)}
+                </span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -4827,13 +4973,25 @@ export function AdminDashboard({
                     {selectedOrderDetail.items.map((item, idx) => (
                       <tr key={`${selectedOrderDetail.id}-item-${idx}`}>
                         <td className="py-2.5 px-4 font-medium text-[#1E122B]">
-                          {item.name}
+                          <div>{item.name}</div>
+                          {(item.size || item.color) && (
+                            <div className="text-xs text-[#6B5B7E]">
+                              {[
+                                item.size ? `Size: ${item.size}` : '',
+                                item.color ? `Color: ${item.color}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-4 text-right tabular-nums text-[#57486B]">
                           {item.quantity}
                         </td>
                         <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-[#1E122B]">
-                          {formatNaira(item.priceNgn * item.quantity)}
+                          {formatNaira(
+                            (item.price ?? item.priceNgn ?? 0) * item.quantity
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -4866,59 +5024,7 @@ export function AdminDashboard({
 
             <div className="px-6 py-4 border-t border-[#E8DFF0] bg-white flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={updatingOrderId === selectedOrderDetail.id}
-                  onClick={() =>
-                    void handleOrderStatusChange(
-                      selectedOrderDetail.id,
-                      'Confirmed'
-                    )
-                  }
-                  className="h-9 px-3 rounded-lg bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Confirmed</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={updatingOrderId === selectedOrderDetail.id}
-                  onClick={() =>
-                    void handleOrderStatusChange(
-                      selectedOrderDetail.id,
-                      'Shipped'
-                    )
-                  }
-                  className="h-9 px-3 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] cursor-pointer"
-                >
-                  Shipped
-                </button>
-                <button
-                  type="button"
-                  disabled={updatingOrderId === selectedOrderDetail.id}
-                  onClick={() =>
-                    void handleOrderStatusChange(
-                      selectedOrderDetail.id,
-                      'Delivered'
-                    )
-                  }
-                  className="h-9 px-3 rounded-lg bg-[#15803D] text-white text-xs font-semibold hover:bg-[#166534] cursor-pointer"
-                >
-                  Delivered
-                </button>
-                <button
-                  type="button"
-                  disabled={updatingOrderId === selectedOrderDetail.id}
-                  onClick={() =>
-                    void handleOrderStatusChange(
-                      selectedOrderDetail.id,
-                      'Cancelled'
-                    )
-                  }
-                  className="h-9 px-3 rounded-lg border border-[#F5C2C7] bg-[#FDF2F4] text-[#842029] text-xs font-semibold hover:bg-[#FADBD8] cursor-pointer"
-                >
-                  Cancel
-                </button>
+                {renderAdminOrderNextButtons(selectedOrderDetail)}
               </div>
               <button
                 type="button"
@@ -5886,36 +5992,9 @@ export function AdminDashboard({
 
             <div className="px-5 py-3.5 border-t border-[#E8DFF0] bg-white flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={updatingOrderId === previewReceiptOrder.id}
-                  onClick={() => {
-                    void handleOrderStatusChange(
-                      previewReceiptOrder.id,
-                      'Confirmed'
-                    );
-                    setPreviewReceiptOrder(null);
-                  }}
-                  className="h-9 px-3.5 rounded-lg bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#115E59] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Confirm Order</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={updatingOrderId === previewReceiptOrder.id}
-                  onClick={() => {
-                    void handleOrderStatusChange(
-                      previewReceiptOrder.id,
-                      'Cancelled'
-                    );
-                    setPreviewReceiptOrder(null);
-                  }}
-                  className="h-9 px-3.5 rounded-lg border border-[#F5C2C7] bg-[#FDF2F4] text-[#842029] text-xs font-semibold hover:bg-[#FADBD8] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <XCircle className="w-3.5 h-3.5" />
-                  <span>Cancel Order</span>
-                </button>
+                {renderAdminOrderNextButtons(previewReceiptOrder, () =>
+                  setPreviewReceiptOrder(null)
+                )}
               </div>
 
               <a

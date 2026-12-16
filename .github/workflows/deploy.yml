@@ -52,3 +52,4 @@ jobs:
         run: |
           supabase functions deploy telegram-post --project-ref bwdmevecmimormzumqfo --no-verify-jwt
           supabase functions deploy product-preview --project-ref bwdmevecmimormzumqfo --no-verify-jwt
+          supabase functions deploy send-order-status-email --project-ref bwdmevecmimormzumqfo --no-verify-jwt

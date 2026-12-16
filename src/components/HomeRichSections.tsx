@@ -77,7 +77,7 @@ const STORE_FAQS = [
   {
     question: 'How long does bank transfer receipt verification take?',
     answer:
-      'Our store team reviews uploaded receipts promptly during business hours (Monday – Saturday, 8:30 AM – 7:00 PM WAT). As soon as payment clears, your order status inside Account > My Orders updates from "Pending Verification" to "Confirmed - Preparing for Delivery".',
+      'Our store team reviews uploaded receipts promptly during business hours (Monday – Saturday, 8:30 AM – 7:00 PM WAT). As soon as payment clears, your order status inside Account > My Orders updates from "Awaiting Verification" to "Paid" and "Processing".',
   },
 ];
 

@@ -1956,18 +1956,43 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
     detectedOrderColumnStyle = 'snake';
   }
 
-  let parsedItems: OrderItem[] = [];
+  let rawItemsList: unknown[] = [];
   const rawItems = data.items;
   if (Array.isArray(rawItems)) {
-    parsedItems = rawItems as OrderItem[];
+    rawItemsList = rawItems;
   } else if (typeof rawItems === 'string') {
     try {
       const p = JSON.parse(rawItems);
-      if (Array.isArray(p)) parsedItems = p as OrderItem[];
+      if (Array.isArray(p)) rawItemsList = p;
     } catch {
-      parsedItems = [];
+      rawItemsList = [];
     }
   }
+
+  const parsedItems: OrderItem[] = rawItemsList
+    .filter(
+      (it): it is Record<string, unknown> => Boolean(it) && typeof it === 'object'
+    )
+    .map((it) => {
+      const unitPrice = Math.max(
+        0,
+        Math.round(Number(it.price ?? it.priceNgn ?? it.price_ngn ?? 0))
+      );
+      return {
+        name: String(it.name ?? 'Item').trim(),
+        price: unitPrice,
+        priceNgn: unitPrice,
+        quantity: Math.max(1, Math.round(Number(it.quantity ?? 1))),
+        size:
+          it.size != null && String(it.size).trim()
+            ? String(it.size).trim()
+            : null,
+        color:
+          it.color != null && String(it.color).trim()
+            ? String(it.color).trim()
+            : null,
+      };
+    });
 
   const orderId = String(data.id ?? generateSafeId('ord'));
   const orderMeta =
@@ -1983,7 +2008,9 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
   const rawAdminSeen = data.adminSeen ?? data.admin_seen ?? orderMeta?.adminSeen;
   const totalNgn = Number(data.totalNgn ?? data.total_ngn ?? data.total ?? 0);
   const itemsSubtotal = parsedItems.reduce(
-    (sum, it) => sum + Number(it.priceNgn || 0) * Math.max(1, Number(it.quantity || 1)),
+    (sum, it) =>
+      sum +
+      Number(it.price ?? it.priceNgn ?? 0) * Math.max(1, Number(it.quantity || 1)),
     0
   );
   const subtotalNgn =
@@ -2003,13 +2030,20 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
         0
     ) || Math.max(0, totalNgn - subtotalNgn);
 
-  const fallbackOrderNum = `GV-${orderId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'ORDER'}`;
+  const fallbackOrderNum = /^(HOO|GV)-/i.test(orderId)
+    ? orderId
+    : `GV-${orderId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'ORDER'}`;
+
+  const rawStatus = String(data.status ?? '').trim();
 
   return {
     id: orderId,
     orderNumber: String(
       data.orderNumber ??
         data.order_number ??
+        data.order_ref ??
+        data.reference ??
+        data.order_id ??
         orderMeta?.orderNumber ??
         fallbackOrderNum
     ),
@@ -2073,7 +2107,7 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
         orderMeta?.hasConfirmedTransfer ??
         true
     ),
-    status: (data.status as OrderStatus) ?? 'Pending',
+    status: (rawStatus ? (rawStatus as OrderStatus) : 'Awaiting Verification'),
     adminSeen: typeof rawAdminSeen === 'boolean' ? rawAdminSeen : undefined,
     createdAt,
   };
@@ -2114,21 +2148,33 @@ export async function submitCustomerOrder(
     throw new Error('Please tick "I have sent the money" to place your order.');
   }
 
-  const items: OrderItem[] = input.items.slice(0, 30).map((item) => ({
-    productId:
-      item.productId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'item',
-    name: item.name.trim().slice(0, 100),
-    priceNgn: Math.max(1, Math.round(item.priceNgn)),
-    quantity: Math.min(99, Math.max(1, Math.round(item.quantity))),
-    imageUrl: item.imageUrl.trim().slice(0, 750000),
+  // Strictly map items to ONLY { name, price, quantity, size, color } — never image/base64/description
+  const supabaseItems: Array<{
+    name: string;
+    price: number;
+    quantity: number;
+    size: string | null;
+    color: string | null;
+  }> = input.items.slice(0, 30).map((item) => ({
+    name: String(item.name ?? '').trim().slice(0, 100),
+    price: Math.max(1, Math.round(Number(item.price ?? item.priceNgn ?? 0))),
+    quantity: Math.min(99, Math.max(1, Math.round(Number(item.quantity ?? 1)))),
+    size:
+      item.size && String(item.size).trim()
+        ? String(item.size).trim().slice(0, 60)
+        : null,
+    color:
+      item.color && String(item.color).trim()
+        ? String(item.color).trim().slice(0, 60)
+        : null,
   }));
 
-  if (items.length === 0) {
+  if (supabaseItems.length === 0) {
     throw new Error('Your cart is empty.');
   }
 
-  const subtotalNgn = items.reduce(
-    (sum, item) => sum + item.priceNgn * item.quantity,
+  const subtotalNgn = supabaseItems.reduce(
+    (sum, item) => sum + item.price * item.quantity,
     0
   );
   const deliveryFeeNgn = Math.max(0, Math.round(input.deliveryFeeNgn));
@@ -2143,6 +2189,7 @@ export async function submitCustomerOrder(
   const nowIso = new Date().toISOString();
   const cleanLocation = input.deliveryLocation.trim().slice(0, 120);
   const fullAddress = `${deliveryAddress} — ${cleanLocation} (${state})`;
+  const initialStatus: OrderStatus = 'Awaiting Verification';
 
   saveOrderMetaEntry(orderId, {
     orderNumber,
@@ -2167,10 +2214,10 @@ export async function submitCustomerOrder(
     customer_name: customerName,
     customer_phone: customerPhone,
     customer_address: fullAddress,
-    items,
+    items: supabaseItems,
     total: totalNgn,
     payment_method: 'Bank Transfer',
-    status: 'Pending',
+    status: initialStatus,
     created_at: nowIso,
   };
 
@@ -2185,14 +2232,14 @@ export async function submitCustomerOrder(
     delivery_address: deliveryAddress,
     delivery_location: cleanLocation,
     delivery_note: deliveryNote,
-    items,
+    items: supabaseItems,
     subtotal_ngn: subtotalNgn,
     delivery_fee_ngn: deliveryFeeNgn,
     total_ngn: totalNgn,
     receipt_data_url: receiptDataUrl,
     receipt_file_name: receiptFileName,
     has_confirmed_transfer: true,
-    status: 'Pending',
+    status: initialStatus,
     admin_seen: false,
     created_at: nowIso,
   };
@@ -2208,14 +2255,14 @@ export async function submitCustomerOrder(
     deliveryAddress,
     deliveryLocation: cleanLocation,
     deliveryNote,
-    items,
+    items: supabaseItems,
     subtotalNgn,
     deliveryFeeNgn,
     totalNgn,
     receiptDataUrl,
     receiptFileName,
     hasConfirmedTransfer: true,
-    status: 'Pending',
+    status: initialStatus,
     adminSeen: false,
     createdAt: nowIso,
   };
@@ -2236,14 +2283,14 @@ export async function submitCustomerOrder(
     deliveryAddress,
     deliveryLocation: input.deliveryLocation,
     deliveryNote,
-    items,
+    items: supabaseItems.map((it) => ({ ...it, priceNgn: it.price })),
     subtotalNgn,
     deliveryFeeNgn,
     totalNgn,
     receiptDataUrl,
     receiptFileName,
     hasConfirmedTransfer: true,
-    status: 'Pending',
+    status: initialStatus,
     adminSeen: false,
     createdAt: new Date(nowIso),
   };
@@ -2295,16 +2342,25 @@ export async function fetchAllOrders(_forceRefresh = false): Promise<Order[]> {
   return mapped;
 }
 
-export async function fetchUserOrders(uid: string, email?: string): Promise<Order[]> {
+export async function fetchUserOrders(
+  uid: string,
+  email?: string,
+  phone?: string
+): Promise<Order[]> {
   const all = await fetchAllOrders(true);
   const local = getAllLocalOrders();
   const seen = new Set(all.map((o) => o.id));
   const combined = [...all, ...local.filter((o) => !seen.has(o.id))];
   const targetEmail = email?.trim().toLowerCase() || '';
+  const normPhone = (phone ?? '').replace(/\D/g, '').slice(-10);
   return combined.filter(
     (o) =>
       (uid && o.customerId === uid) ||
-      (targetEmail && o.customerEmail?.trim().toLowerCase() === targetEmail)
+      (targetEmail && o.customerEmail?.trim().toLowerCase() === targetEmail) ||
+      (normPhone.length >= 7 &&
+        !o.customerId &&
+        !o.customerEmail &&
+        o.customerPhone.replace(/\D/g, '').slice(-10) === normPhone)
   );
 }
 

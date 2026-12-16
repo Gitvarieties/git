@@ -2,9 +2,11 @@ import { formatNaira } from '../data/initialProducts';
 import {
   ADMIN_EMAIL,
   DEFAULT_STORE_SETTINGS,
+  normalizeOrderPipelineStage,
   type Order,
   type StoreSettings,
 } from '../types';
+import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 
 const SEEN_ORDERS_KEY = 'git_varieties_seen_order_ids';
 const SENT_EMAIL_LOG_KEY = 'git_varieties_sent_order_emails';
@@ -65,9 +67,7 @@ export function isOrderNewForAdmin(
   if (order.adminSeen === true) return false;
   if (seenIds && seenIds.has(order.id)) return false;
   if (order.adminSeen === false) return true;
-  return (
-    order.status === 'Pending Verification' || order.status === 'Pending'
-  );
+  return normalizeOrderPipelineStage(order.status) === 'Awaiting Verification';
 }
 
 export function playOrderAlertSound(): void {
@@ -187,12 +187,12 @@ function formatOrderEmailBody(
   });
 
   const productsList = order.items
-    .map(
-      (item, index) =>
-        `${index + 1}. ${item.name} — Qty: ${item.quantity} × ${formatNaira(
-          item.priceNgn
-        )} = ${formatNaira(item.priceNgn * item.quantity)}`
-    )
+    .map((item, index) => {
+      const unitPrice = Number(item.price ?? item.priceNgn ?? 0);
+      return `${index + 1}. ${item.name} — Qty: ${item.quantity} × ${formatNaira(
+        unitPrice
+      )} = ${formatNaira(unitPrice * item.quantity)}`;
+    })
     .join('\n');
 
   const fullAddress = [
@@ -316,5 +316,60 @@ export async function sendAdminOrderEmail(
   } catch {
     // Fail silently so customer checkout is never disrupted
     return false;
+  }
+}
+
+export async function sendOrderStatusEmailNotification(
+  orderId: string,
+  newStatus: string
+): Promise<{ ok: boolean; message?: string }> {
+  const endpoint = `${SUPABASE_URL.replace(
+    /\/+$/,
+    ''
+  )}/functions/v1/send-order-status-email`;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token =
+      sessionData.session?.access_token?.trim() || SUPABASE_ANON_KEY;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          order_id: orderId,
+          new_status: newStatus,
+        }),
+        signal: controller.signal,
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      } | null;
+      if (res.ok && json?.ok !== false) {
+        return { ok: true, message: json?.message };
+      }
+      return {
+        ok: false,
+        message:
+          json?.error ||
+          json?.message ||
+          `Email function returned status ${res.status}`,
+      };
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error ? err.message : 'Unable to reach email service.',
+    };
   }
 }

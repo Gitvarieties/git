@@ -20,6 +20,7 @@ import {
 } from '../lib/storeService';
 import {
   DEFAULT_STORE_SETTINGS,
+  normalizeOrderPipelineStage,
   type Order,
   type Product,
   type SavedItem,
@@ -47,6 +48,89 @@ interface MePageProps {
 }
 
 type MeTab = 'profile' | 'orders' | 'saved';
+
+function OrderStatusTimeline({ status }: { status: Order['status'] }) {
+  const stage = normalizeOrderPipelineStage(status);
+
+  if (stage === 'Cancelled') {
+    return (
+      <div className="rounded-xl bg-[#FDF2F4] border border-[#FECACA] px-3.5 py-2.5 text-xs font-medium text-[#842029]">
+        Order Cancelled / Payment Not Confirmed
+      </div>
+    );
+  }
+
+  const fulfillmentLabel =
+    stage === 'Ready for Pickup'
+      ? 'Ready for Pickup'
+      : stage === 'Shipped' || stage === 'Delivered'
+      ? 'Shipped'
+      : 'Shipped / Ready for Pickup';
+
+  const steps: { key: string; label: string }[] = [
+    { key: 'Awaiting Verification', label: 'Awaiting Verification' },
+    { key: 'Paid', label: 'Paid' },
+    { key: 'Processing', label: 'Processing' },
+    { key: 'Fulfillment', label: fulfillmentLabel },
+    { key: 'Delivered', label: 'Delivered' },
+  ];
+
+  const activeIdx =
+    stage === 'Awaiting Verification'
+      ? 0
+      : stage === 'Paid'
+      ? 1
+      : stage === 'Processing'
+      ? 2
+      : stage === 'Shipped' || stage === 'Ready for Pickup'
+      ? 3
+      : 4;
+
+  return (
+    <div
+      className="rounded-xl bg-[#FAF8FB] border border-[#E8DFF0] px-3 py-3"
+      aria-label={`Order status timeline: ${stage}`}
+    >
+      <div className="grid grid-cols-5 gap-1.5 items-start">
+        {steps.map((step, idx) => {
+          const isCompleted =
+            idx < activeIdx || (stage === 'Delivered' && idx === activeIdx);
+          const isCurrent = idx === activeIdx && stage !== 'Delivered';
+
+          return (
+            <div
+              key={step.key}
+              className="flex flex-col items-center text-center relative"
+            >
+              <div
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border ${
+                  isCompleted
+                    ? 'bg-[#0F766E] border-[#0F766E] text-white'
+                    : isCurrent
+                    ? 'bg-[#5B21B6] border-[#5B21B6] text-white ring-2 ring-[#DDD6FE]'
+                    : 'bg-white border-[#D4C3E8] text-[#6B5B7E]'
+                }`}
+              >
+                {isCompleted ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+              </div>
+              <span
+                className={`mt-1.5 text-[10px] sm:text-[11px] leading-tight font-semibold ${
+                  isCompleted
+                    ? 'text-[#0F766E]'
+                    : isCurrent
+                    ? 'text-[#5B21B6]'
+                    : 'text-[#6B5B7E]'
+                }`}
+              >
+                {step.label}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function MePage({
   user,
@@ -111,21 +195,35 @@ export function MePage({
   useEffect(() => {
     if (!user || activeTab !== 'orders') return;
     let cancelled = false;
-    setOrdersLoading(true);
-    void (async () => {
+
+    const loadOrders = async (showSpinner: boolean) => {
+      if (showSpinner) setOrdersLoading(true);
       try {
-        const list = await fetchUserOrders(user.uid, user.email);
+        const list = await fetchUserOrders(
+          user.uid,
+          user.email,
+          profile?.phone
+        );
         if (!cancelled) setOrders(list);
       } catch {
-        if (!cancelled) setOrders([]);
+        if (!cancelled && showSpinner) setOrders([]);
       } finally {
-        if (!cancelled) setOrdersLoading(false);
+        if (!cancelled && showSpinner) setOrdersLoading(false);
       }
-    })();
+    };
+
+    void loadOrders(true);
+
+    const handleFocus = () => {
+      void loadOrders(false);
+    };
+    window.addEventListener('focus', handleFocus);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', handleFocus);
     };
-  }, [user, activeTab]);
+  }, [user, activeTab, profile?.phone]);
 
   const handleLogOut = async () => {
     await signOutAdmin();
@@ -506,67 +604,83 @@ export function MePage({
                 </button>
               </div>
             ) : (
-              orders.map((order) => (
-                <div
-                  key={order.id}
-                  className="bg-white border border-[#E8DFF0] rounded-2xl p-5 sm:p-6 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E8DFF0]">
-                    <div>
-                      <span className="text-sm font-bold text-[#5B21B6] tabular-nums">
-                        {order.orderNumber}
-                      </span>
-                      {order.createdAt && (
-                        <span className="text-xs text-[#6B5B7E] ml-2">
-                          {order.createdAt.toLocaleDateString('en-NG')}
+              orders.map((order) => {
+                const stage = normalizeOrderPipelineStage(order.status);
+                return (
+                  <div
+                    key={order.id}
+                    className="bg-white border border-[#E8DFF0] rounded-2xl p-5 sm:p-6 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E8DFF0]">
+                      <div>
+                        <span className="text-sm font-bold text-[#5B21B6] tabular-nums">
+                          {order.orderNumber}
                         </span>
-                      )}
-                    </div>
-                    <span
-                      className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                        order.status === 'Confirmed' ||
-                        order.status === 'Confirmed - Preparing for Delivery' ||
-                        order.status === 'Delivered' ||
-                        order.status === 'delivered'
-                          ? 'bg-[#ECFDF5] text-[#0F766E]'
-                          : order.status === 'Payment Not Confirmed' ||
-                            order.status === 'Cancelled' ||
-                            order.status === 'cancelled'
-                          ? 'bg-[#FDF2F4] text-[#842029]'
-                          : order.status === 'Shipped' ||
-                            order.status === 'dispatched' ||
-                            order.status === 'Processing'
-                          ? 'bg-[#F4EFF8] text-[#5B21B6]'
-                          : 'bg-[#FFFBEB] text-[#7C560A]'
-                      }`}
-                    >
-                      Status: {order.status}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1 text-sm">
-                    {order.items.map((item, idx) => (
-                      <div key={idx} className="flex justify-between gap-2">
-                        <span className="text-[#1E122B]">
-                          {item.name} × {item.quantity}
-                        </span>
-                        <span className="tabular-nums font-medium">
-                          {formatNaira(item.priceNgn * item.quantity)}
-                        </span>
+                        {order.createdAt && (
+                          <span className="text-xs text-[#6B5B7E] ml-2">
+                            {order.createdAt.toLocaleDateString('en-NG')}
+                          </span>
+                        )}
                       </div>
-                    ))}
-                  </div>
+                      <span
+                        className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                          stage === 'Delivered'
+                            ? 'bg-[#ECFDF5] text-[#0F766E]'
+                            : stage === 'Cancelled'
+                            ? 'bg-[#FDF2F4] text-[#842029]'
+                            : stage === 'Paid' ||
+                              stage === 'Processing' ||
+                              stage === 'Shipped' ||
+                              stage === 'Ready for Pickup'
+                            ? 'bg-[#F4EFF8] text-[#5B21B6]'
+                            : 'bg-[#FFFBEB] text-[#7C560A]'
+                        }`}
+                      >
+                        Status: {stage}
+                      </span>
+                    </div>
 
-                  <div className="pt-2 border-t border-[#E8DFF0] flex flex-wrap justify-between gap-2 text-sm">
-                    <span className="text-[#57486B]">
-                      {order.deliveryLocation} ({order.state})
-                    </span>
-                    <span className="font-bold text-[#1E122B] tabular-nums">
-                      Total: {formatNaira(order.totalNgn)}
-                    </span>
+                    <OrderStatusTimeline status={order.status} />
+
+                    <div className="space-y-1 text-sm">
+                      {order.items.map((item, idx) => {
+                        const unitPrice = item.price ?? item.priceNgn ?? 0;
+                        const variantParts = [
+                          item.size ? `Size: ${item.size}` : null,
+                          item.color ? `Color: ${item.color}` : null,
+                        ].filter(Boolean);
+                        return (
+                          <div
+                            key={idx}
+                            className="flex justify-between gap-2"
+                          >
+                            <span className="text-[#1E122B]">
+                              {item.name} × {item.quantity}
+                              {variantParts.length > 0 && (
+                                <span className="text-xs text-[#6B5B7E] ml-1.5">
+                                  ({variantParts.join(', ')})
+                                </span>
+                              )}
+                            </span>
+                            <span className="tabular-nums font-medium">
+                              {formatNaira(unitPrice * item.quantity)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-2 border-t border-[#E8DFF0] flex flex-wrap justify-between gap-2 text-sm">
+                      <span className="text-[#57486B]">
+                        {order.deliveryLocation} ({order.state})
+                      </span>
+                      <span className="font-bold text-[#1E122B] tabular-nums">
+                        Total: {formatNaira(order.totalNgn)}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}

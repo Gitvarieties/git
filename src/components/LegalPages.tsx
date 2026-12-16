@@ -208,7 +208,7 @@ export function TermsPage({
             3. Orders &amp; Bank Transfer Payment Verification
           </h2>
           <p>
-            Payments are accepted via direct bank transfer to our official store account ({storeSettings.bankName} — Account No: {storeSettings.accountNumber}, Account Name: {storeSettings.accountName}). Customers must upload a valid screenshot or PDF transfer receipt during checkout. Orders remain in &ldquo;Pending Verification&rdquo; status until our store confirms receipt of cleared funds, after which the order moves to &ldquo;Confirmed - Preparing for Delivery&rdquo;.
+            Payments are accepted via direct bank transfer to our official store account ({storeSettings.bankName} — Account No: {storeSettings.accountNumber}, Account Name: {storeSettings.accountName}). Customers must upload a valid screenshot or PDF transfer receipt during checkout. Orders remain in &ldquo;Awaiting Verification&rdquo; status until our store confirms receipt of cleared funds, after which the order moves to &ldquo;Paid&rdquo; and &ldquo;Processing&rdquo;.
           </p>
         </section>
 

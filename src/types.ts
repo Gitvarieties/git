@@ -276,18 +276,62 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
 };
 
 export type OrderStatus =
-  | 'Pending'
-  | 'Confirmed'
+  | 'Awaiting Verification'
+  | 'Paid'
   | 'Processing'
   | 'Shipped'
+  | 'Ready for Pickup'
   | 'Delivered'
   | 'Cancelled'
+  // Legacy aliases kept for backwards compatibility with older database rows:
+  | 'Pending'
+  | 'Confirmed'
   | 'Pending Verification'
   | 'Confirmed - Preparing for Delivery'
   | 'Payment Not Confirmed'
   | 'dispatched'
   | 'delivered'
   | 'cancelled';
+
+export type OrderPipelineStage =
+  | 'Awaiting Verification'
+  | 'Paid'
+  | 'Processing'
+  | 'Shipped'
+  | 'Ready for Pickup'
+  | 'Delivered'
+  | 'Cancelled';
+
+export function normalizeOrderPipelineStage(
+  status: OrderStatus | string | null | undefined
+): OrderPipelineStage {
+  const raw = String(status ?? '').trim().toLowerCase();
+  if (raw === 'paid') return 'Paid';
+  if (
+    raw === 'processing' ||
+    raw === 'confirmed' ||
+    raw === 'confirmed - preparing for delivery'
+  ) {
+    return 'Processing';
+  }
+  if (raw === 'ready for pickup' || raw === 'ready_for_pickup') {
+    return 'Ready for Pickup';
+  }
+  if (raw === 'shipped' || raw === 'dispatched') {
+    return 'Shipped';
+  }
+  if (raw === 'delivered' || raw === 'completed') {
+    return 'Delivered';
+  }
+  if (
+    raw === 'cancelled' ||
+    raw === 'canceled' ||
+    raw === 'payment not confirmed'
+  ) {
+    return 'Cancelled';
+  }
+  return 'Awaiting Verification';
+}
 
 export interface BannersConfig {
   heroEyebrow: string;
@@ -318,11 +362,13 @@ export interface PagesContentConfig {
 }
 
 export interface OrderItem {
-  productId: string;
   name: string;
-  priceNgn: number;
+  price: number;
   quantity: number;
-  imageUrl: string;
+  size?: string | null;
+  color?: string | null;
+  /** Backwards-compatible alias populated when reading legacy rows */
+  priceNgn?: number;
 }
 
 export interface Order {
