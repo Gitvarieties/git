@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
-import { submitCustomerOrder } from '../lib/storeService';
+import { submitCustomerOrder, type StoreUser } from '../lib/storeService';
 import {
   broadcastNewOrderEvent,
   sendAdminOrderEmail,
@@ -27,6 +27,7 @@ import {
   type DeliveryLocation,
   type Order,
   type StoreSettings,
+  type UserProfile,
 } from '../types';
 
 interface CartDrawerProps {
@@ -37,6 +38,9 @@ interface CartDrawerProps {
   onRemoveItem: (productId: string) => void;
   onClearCart: () => void;
   onOrderCreated?: (order: Order) => void;
+  user: StoreUser | null;
+  userProfile?: UserProfile | null;
+  onRequireLoginForCheckout: (message: string) => void;
   defaultCustomerName?: string;
   storeSettings?: StoreSettings;
 }
@@ -117,6 +121,9 @@ export function CartDrawer({
   onRemoveItem,
   onClearCart,
   onOrderCreated,
+  user,
+  userProfile = null,
+  onRequireLoginForCheckout,
   defaultCustomerName = '',
   storeSettings = DEFAULT_STORE_SETTINGS,
 }: CartDrawerProps) {
@@ -125,13 +132,20 @@ export function CartDrawer({
       ? storeSettings.deliveryLocations
       : DEFAULT_STORE_SETTINGS.deliveryLocations;
 
+  const resolvedProfileName =
+    userProfile?.name?.trim() || user?.displayName?.trim() || defaultCustomerName;
+  const resolvedProfilePhone =
+    userProfile?.phone?.trim() || user?.phone?.trim() || '';
+  const resolvedUserEmail = user?.email?.trim().toLowerCase() || '';
+
   const [step, setStep] = useState<DrawerStep>('cart');
-  const [customerName, setCustomerName] = useState(defaultCustomerName);
-  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerName, setCustomerName] = useState(resolvedProfileName);
+  const [customerPhone, setCustomerPhone] = useState(resolvedProfilePhone);
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation>(
     deliveryLocations[0].location
   );
   const [stateName, setStateName] = useState(deliveryLocations[0].defaultState);
+  const [cityName, setCityName] = useState(deliveryLocations[0].defaultState);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryNote, setDeliveryNote] = useState('');
   const [receiptDataUrl, setReceiptDataUrl] = useState('');
@@ -147,10 +161,19 @@ export function CartDrawer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (defaultCustomerName && !customerName) {
-      setCustomerName(defaultCustomerName);
+    if (resolvedProfileName) {
+      setCustomerName((prev) => prev || resolvedProfileName);
     }
-  }, [defaultCustomerName, customerName]);
+    if (resolvedProfilePhone) {
+      setCustomerPhone((prev) => prev || resolvedProfilePhone);
+    }
+  }, [resolvedProfileName, resolvedProfilePhone]);
+
+  useEffect(() => {
+    if (!user && step === 'checkout') {
+      setStep('cart');
+    }
+  }, [user, step]);
 
   if (!isOpen) return null;
 
@@ -180,6 +203,9 @@ export function CartDrawer({
     const meta = deliveryLocations.find((z) => z.location === loc);
     if (meta) {
       setStateName(meta.defaultState);
+      setCityName((prev) =>
+        !prev || prev === stateName ? meta.defaultState : prev
+      );
     }
   };
 
@@ -212,10 +238,33 @@ export function CartDrawer({
     onClose();
   };
 
+  const handleProceedToCheckout = () => {
+    if (!user || !resolvedUserEmail) {
+      const msg = 'Please login or create account to place your order';
+      setErrorMessage(msg);
+      onRequireLoginForCheckout(msg);
+      return;
+    }
+    setErrorMessage(null);
+    if (resolvedProfileName && !customerName.trim()) {
+      setCustomerName(resolvedProfileName);
+    }
+    if (resolvedProfilePhone && !customerPhone.trim()) {
+      setCustomerPhone(resolvedProfilePhone);
+    }
+    setStep('checkout');
+  };
+
   const handleCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
+    if (!user || !resolvedUserEmail) {
+      const msg = 'Please login or create account to place your order';
+      setErrorMessage(msg);
+      onRequireLoginForCheckout(msg);
+      return;
+    }
     if (items.length === 0) {
       setErrorMessage('Your cart is empty.');
       return;
@@ -232,9 +281,11 @@ export function CartDrawer({
     setSubmitting(true);
     try {
       const order = await submitCustomerOrder({
-        customerName,
+        customerName: customerName.trim() || resolvedProfileName,
+        customerEmail: resolvedUserEmail,
         customerPhone,
         state: stateName,
+        city: cityName.trim() || stateName,
         deliveryAddress,
         deliveryLocation: resolvedLocation,
         deliveryNote,
@@ -257,19 +308,23 @@ export function CartDrawer({
       onOrderCreated?.(order);
       void sendAdminOrderEmail(order, storeSettings);
       broadcastNewOrderEvent(order);
-      setCustomerName('');
-      setCustomerPhone('');
+      setCustomerName(resolvedProfileName);
+      setCustomerPhone(resolvedProfilePhone);
       setDeliveryAddress('');
       setDeliveryNote('');
       setReceiptDataUrl('');
       setReceiptFileName('');
       setHasConfirmedTransfer(false);
     } catch (err) {
-      setErrorMessage(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Could not submit order. Please check your details and try again.'
-      );
+          : 'Could not submit order. Please check your details and try again.';
+      if (/login or create account/i.test(msg)) {
+        onRequireLoginForCheckout(msg);
+        return;
+      }
+      setErrorMessage(msg);
     } finally {
       setSubmitting(false);
     }
@@ -508,6 +563,23 @@ export function CartDrawer({
 
               <div>
                 <label
+                  htmlFor="checkout-email"
+                  className="block text-xs font-semibold text-[#1E122B] mb-1.5"
+                >
+                  Email Address * (from your account)
+                </label>
+                <input
+                  id="checkout-email"
+                  type="email"
+                  required
+                  readOnly
+                  value={resolvedUserEmail}
+                  className="w-full h-11 px-3.5 text-sm bg-[#F4EFF8] border border-[#E2D6EE] rounded-lg text-[#57486B] cursor-not-allowed focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
                   htmlFor="checkout-phone"
                   className="block text-xs font-semibold text-[#1E122B] mb-1.5"
                 >
@@ -550,24 +622,46 @@ export function CartDrawer({
                 </select>
               </div>
 
-              <div>
-                <label
-                  htmlFor="checkout-state"
-                  className="block text-xs font-semibold text-[#1E122B] mb-1.5"
-                >
-                  State *
-                </label>
-                <input
-                  id="checkout-state"
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={60}
-                  value={stateName}
-                  onChange={(e) => setStateName(e.target.value)}
-                  placeholder="e.g. Lagos, Ogun, Oyo, FCT Abuja, Rivers..."
-                  className="w-full h-11 px-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="checkout-city"
+                    className="block text-xs font-semibold text-[#1E122B] mb-1.5"
+                  >
+                    City / Town *
+                  </label>
+                  <input
+                    id="checkout-city"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={cityName}
+                    onChange={(e) => setCityName(e.target.value)}
+                    placeholder="e.g. Ikeja, Abuja"
+                    className="w-full h-11 px-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="checkout-state"
+                    className="block text-xs font-semibold text-[#1E122B] mb-1.5"
+                  >
+                    State *
+                  </label>
+                  <input
+                    id="checkout-state"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={60}
+                    value={stateName}
+                    onChange={(e) => setStateName(e.target.value)}
+                    placeholder="e.g. Lagos, Ogun..."
+                    className="w-full h-11 px-3.5 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6] focus:bg-white"
+                  />
+                </div>
               </div>
 
               <div>
@@ -786,13 +880,22 @@ export function CartDrawer({
               </div>
             </div>
 
+            {step === 'cart' && errorMessage && (
+              <div
+                role="alert"
+                className="p-3 rounded-lg bg-[#FDF2F4] border border-[#F5C2C7] text-xs font-semibold text-[#842029]"
+              >
+                {errorMessage}
+              </div>
+            )}
+
             {step === 'cart' ? (
               <button
                 type="button"
-                onClick={() => setStep('checkout')}
+                onClick={handleProceedToCheckout}
                 className="w-full h-11 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] transition-colors cursor-pointer"
               >
-                Proceed to Payment
+                Proceed to Checkout
               </button>
             ) : (
               <button

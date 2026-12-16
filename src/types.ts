@@ -379,6 +379,7 @@ export interface Order {
   customerPhone: string;
   customerEmail?: string;
   state: string;
+  city?: string;
   deliveryAddress: string;
   deliveryLocation: DeliveryLocation;
   deliveryNote: string;
@@ -418,7 +419,7 @@ export interface LocalAccount {
   name: string;
   phone: string;
   email: string;
-  password: string;
+  password?: string;
 }
 
 export interface SavedItem {

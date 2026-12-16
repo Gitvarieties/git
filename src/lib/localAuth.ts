@@ -29,29 +29,18 @@ export function getLocalAccounts(): LocalAccount[] {
 }
 
 export function getLocalSession(): LocalAccount | null {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as LocalAccount;
-    if (parsed && typeof parsed.email === 'string' && typeof parsed.name === 'string') {
-      return parsed;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export function signUpLocalAccount(input: {
   name: string;
   phone: string;
   email: string;
-  password: string;
+  password?: string;
 }): LocalAccount {
   const name = input.name.trim().slice(0, 100);
   const phone = input.phone.trim().slice(0, 24);
   const email = input.email.trim().toLowerCase().slice(0, 150);
-  const password = input.password;
 
   if (!name) {
     throw new Error('Please enter your Full Name.');
@@ -59,12 +48,13 @@ export function signUpLocalAccount(input: {
   if (!email || !email.includes('@')) {
     throw new Error('Please enter a valid Email Address.');
   }
-  if (!password) {
-    throw new Error('Please enter a Password.');
-  }
 
-  const accounts = getLocalAccounts();
-  const nextAccount: LocalAccount = { name, phone, email, password };
+  const accounts = getLocalAccounts().map((acc) => ({
+    name: acc.name,
+    phone: acc.phone,
+    email: acc.email,
+  }));
+  const nextAccount: LocalAccount = { name, phone, email };
   const existingIdx = accounts.findIndex(
     (acc) => acc.email.trim().toLowerCase() === email
   );
@@ -77,7 +67,6 @@ export function signUpLocalAccount(input: {
 
   try {
     localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-    localStorage.setItem(SESSION_KEY, JSON.stringify(nextAccount));
   } catch {
     // Ignore storage quota issues
   }
@@ -86,29 +75,10 @@ export function signUpLocalAccount(input: {
 }
 
 export function signInLocalAccount(
-  emailInput: string,
-  passwordInput: string
+  _emailInput: string,
+  _passwordInput: string
 ): LocalAccount {
-  const email = emailInput.trim().toLowerCase();
-  const password = passwordInput;
-  const accounts = getLocalAccounts();
-
-  const match = accounts.find(
-    (acc) =>
-      acc.email.trim().toLowerCase() === email && acc.password === password
-  );
-
-  if (!match) {
-    throw new Error('Account not found, please Sign Up');
-  }
-
-  try {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(match));
-  } catch {
-    // Ignore storage quota issues
-  }
-
-  return match;
+  throw new Error('Please sign in with your Supabase account credentials.');
 }
 
 export function updateLocalAccountProfile(input: {
@@ -119,17 +89,16 @@ export function updateLocalAccountProfile(input: {
   const email = input.email.trim().toLowerCase();
   const cleanName = input.name.trim().slice(0, 100) || 'Valued Customer';
   const cleanPhone = input.phone.trim().slice(0, 24);
-  const accounts = getLocalAccounts();
-  const session = getLocalSession();
-
-  const existing =
-    accounts.find((a) => a.email.trim().toLowerCase() === email) ?? session;
-  if (!existing) return null;
+  const accounts = getLocalAccounts().map((acc) => ({
+    name: acc.name,
+    phone: acc.phone,
+    email: acc.email,
+  }));
 
   const updated: LocalAccount = {
-    ...existing,
     name: cleanName,
     phone: cleanPhone,
+    email,
   };
 
   const nextAccounts = accounts.some(
@@ -142,7 +111,6 @@ export function updateLocalAccountProfile(input: {
 
   try {
     localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(nextAccounts));
-    localStorage.setItem(SESSION_KEY, JSON.stringify(updated));
   } catch {
     // Ignore storage quota issues
   }

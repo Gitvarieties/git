@@ -26,14 +26,12 @@ import {
   getLocalAccounts,
   getLocalCategoriesOverride,
   getLocalCatalogOverride,
-  getLocalSession,
   getLocalSettingsOverride,
   markLocalOrderSeen,
   saveLocalCatalogOverride,
   saveLocalCategoriesOverride,
   saveLocalOrderHistory,
   saveLocalSettingsOverride,
-  signInLocalAccount,
   signOutLocalAccount,
   signUpLocalAccount,
   updateLocalAccountProfile,
@@ -63,12 +61,28 @@ export interface SupabaseSyncStatus {
 export const SUPABASE_STATUS_EVENT = 'git-varieties-supabase-status';
 export const PASSWORD_RECOVERY_EVENT = 'git-varieties-password-recovery';
 
-export const SUPABASE_SQL_SETUP_SNIPPET = `-- Run this in your Supabase Dashboard -> SQL Editor to allow storefront access to products & orders
+export const SUPABASE_SQL_SETUP_SNIPPET = `-- Run this in your Supabase Dashboard -> SQL Editor to configure products, profiles & authenticated orders
+CREATE TABLE IF NOT EXISTS public.profiles (
+  id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  full_name text NOT NULL DEFAULT '',
+  email text NOT NULL DEFAULT '',
+  phone text NOT NULL DEFAULT '',
+  created_at timestamptz DEFAULT now()
+);
+
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS user_id uuid REFERENCES auth.users(id);
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_email text;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS phone text;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS address text;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS city text;
+
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.products TO anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.orders TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.orders TO authenticated;
 
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public read products" ON public.products;
@@ -77,8 +91,17 @@ CREATE POLICY "Public read products" ON public.products FOR SELECT TO anon, auth
 DROP POLICY IF EXISTS "Public write products" ON public.products;
 CREATE POLICY "Public write products" ON public.products FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
-DROP POLICY IF EXISTS "Public access orders" ON public.orders;
-CREATE POLICY "Public access orders" ON public.orders FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);`;
+DROP POLICY IF EXISTS "Users manage own profile" ON public.profiles;
+CREATE POLICY "Users manage own profile" ON public.profiles FOR ALL TO authenticated USING (auth.uid() = id OR auth.jwt()->>'email' = 'gitvarieties@gmail.com') WITH CHECK (auth.uid() = id OR auth.jwt()->>'email' = 'gitvarieties@gmail.com');
+
+DROP POLICY IF EXISTS "Authenticated insert own orders" ON public.orders;
+CREATE POLICY "Authenticated insert own orders" ON public.orders FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users read own orders or admin reads all" ON public.orders;
+CREATE POLICY "Users read own orders or admin reads all" ON public.orders FOR SELECT TO authenticated USING (auth.uid() = user_id OR auth.jwt()->>'email' = 'gitvarieties@gmail.com');
+
+DROP POLICY IF EXISTS "Admin update orders" ON public.orders;
+CREATE POLICY "Admin update orders" ON public.orders FOR UPDATE TO authenticated USING (auth.jwt()->>'email' = 'gitvarieties@gmail.com') WITH CHECK (auth.jwt()->>'email' = 'gitvarieties@gmail.com');`;
 
 const PRODUCTS_CACHE_KEY = 'git_varieties_cache_products';
 const PRODUCT_META_KEY = 'git_varieties_product_meta_v1';
@@ -286,29 +309,8 @@ export function onAuthStateChange(
     .then(({ data }) => {
       if (!active) return;
       const mapped = mapSupabaseUser(data.session?.user ?? null);
-      if (mapped) {
-        currentStoreUserSnapshot = mapped;
-        callback(mapped);
-        return;
-      }
-      const localSess = getLocalSession();
-      if (localSess) {
-        const localEmail = localSess.email.trim().toLowerCase();
-        const localMapped: StoreUser = {
-          uid: `local-${localEmail.replace(/[^a-z0-9]/gi, '_')}`,
-          email: localEmail,
-          displayName: localSess.name,
-          emailVerified: true,
-          phone: localSess.phone,
-          role: localEmail === ADMIN_EMAIL ? 'admin' : 'customer',
-          isAdmin: localEmail === ADMIN_EMAIL,
-        };
-        currentStoreUserSnapshot = localMapped;
-        callback(localMapped);
-        return;
-      }
-      currentStoreUserSnapshot = null;
-      callback(null);
+      currentStoreUserSnapshot = mapped;
+      callback(mapped);
     })
     .catch(() => {
       if (!active) return;
@@ -323,29 +325,8 @@ export function onAuthStateChange(
         window.dispatchEvent(new CustomEvent(PASSWORD_RECOVERY_EVENT));
       }
       const mapped = mapSupabaseUser(session?.user ?? null);
-      if (mapped) {
-        currentStoreUserSnapshot = mapped;
-        callback(mapped);
-        return;
-      }
-      const localSess = getLocalSession();
-      if (localSess) {
-        const localEmail = localSess.email.trim().toLowerCase();
-        const localMapped: StoreUser = {
-          uid: `local-${localEmail.replace(/[^a-z0-9]/gi, '_')}`,
-          email: localEmail,
-          displayName: localSess.name,
-          emailVerified: true,
-          phone: localSess.phone,
-          role: localEmail === ADMIN_EMAIL ? 'admin' : 'customer',
-          isAdmin: localEmail === ADMIN_EMAIL,
-        };
-        currentStoreUserSnapshot = localMapped;
-        callback(localMapped);
-        return;
-      }
-      currentStoreUserSnapshot = null;
-      callback(null);
+      currentStoreUserSnapshot = mapped;
+      callback(mapped);
     }
   );
 
@@ -353,6 +334,38 @@ export function onAuthStateChange(
     active = false;
     subscriptionWrapper.subscription.unsubscribe();
   };
+}
+
+async function upsertSupabaseProfileRow(input: {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+}): Promise<void> {
+  const { error } = await supabase.from('profiles').upsert(
+    {
+      id: input.id,
+      full_name: input.fullName,
+      email: input.email,
+      phone: input.phone,
+    },
+    { onConflict: 'id' }
+  );
+
+  if (error) {
+    const missing = extractMissingColumnFromError(error);
+    if (missing === 'full_name') {
+      await supabase.from('profiles').upsert(
+        {
+          id: input.id,
+          name: input.fullName,
+          email: input.email,
+          phone: input.phone,
+        },
+        { onConflict: 'id' }
+      );
+    }
+  }
 }
 
 export async function signUpWithEmailPassword(input: {
@@ -370,6 +383,9 @@ export async function signUpWithEmailPassword(input: {
   }
   if (!normalizedEmail || !normalizedEmail.includes('@')) {
     throw new Error('Please enter a valid Email Address.');
+  }
+  if (!/^[0-9+\-\s()]{7,24}$/.test(cleanPhone)) {
+    throw new Error('Please enter a valid Phone Number (at least 7 digits).');
   }
   if (input.password.length < 6) {
     throw new Error('Password must be at least 6 characters.');
@@ -395,25 +411,33 @@ export async function signUpWithEmailPassword(input: {
     throw new Error(error.message || 'Unable to create account right now.');
   }
 
+  const authUserId = data.user?.id;
+  if (authUserId) {
+    await upsertSupabaseProfileRow({
+      id: authUserId,
+      fullName: cleanName,
+      email: normalizedEmail,
+      phone: cleanPhone,
+    }).catch(() => {
+      // If email confirmation is required, profile row will also sync upon first sign-in
+    });
+  }
+
   signUpLocalAccount({
     name: cleanName,
     phone: cleanPhone,
     email: normalizedEmail,
-    password: input.password,
   });
-
-  const mapped = mapSupabaseUser(data.user ?? null) ?? {
-    uid: `local-${normalizedEmail.replace(/[^a-z0-9]/gi, '_')}`,
-    email: normalizedEmail,
-    displayName: cleanName,
-    emailVerified: Boolean(data.session),
-    phone: cleanPhone,
-  };
 
   if (!data.session) {
     throw new Error(
       'Account created! Please check your email inbox to confirm your address, then Sign In.'
     );
+  }
+
+  const mapped = mapSupabaseUser(data.user ?? null);
+  if (!mapped) {
+    throw new Error('Account created, please sign in with your email and password.');
   }
 
   currentStoreUserSnapshot = mapped;
@@ -446,23 +470,8 @@ export async function signInWithEmailPassword(
   if (error) {
     if (/email not confirmed/i.test(error.message)) {
       throw new Error(
-        'Please confirm your email via the link sent to your inbox, or turn off "Confirm email" in Supabase Authentication settings.'
+        'Please confirm your email via the link sent to your inbox before signing in.'
       );
-    }
-    if (/network|fetch/i.test(error.message)) {
-      const localAcc = signInLocalAccount(normalizedEmail, passwordInput);
-      const localEmail = localAcc.email.trim().toLowerCase();
-      const localUser: StoreUser = {
-        uid: `local-${localEmail.replace(/[^a-z0-9]/gi, '_')}`,
-        email: localEmail,
-        displayName: localAcc.name,
-        emailVerified: true,
-        phone: localAcc.phone,
-        role: localEmail === ADMIN_EMAIL ? 'admin' : 'customer',
-        isAdmin: localEmail === ADMIN_EMAIL,
-      };
-      currentStoreUserSnapshot = localUser;
-      return localUser;
     }
     throw new Error(
       /invalid login credentials/i.test(error.message)
@@ -476,6 +485,12 @@ export async function signInWithEmailPassword(
     throw new Error('Sign in did not return a user session.');
   }
   currentStoreUserSnapshot = mapped;
+
+  // Ensure a row exists in profiles table on login as well
+  await fetchUserProfile(mapped).catch(() => {
+    // Non-fatal if profiles RLS is still being configured
+  });
+
   return mapped;
 }
 
@@ -1011,7 +1026,7 @@ async function adaptiveWriteRow(
     let usedUuidFallback = false;
     let strippedAutoId = false;
 
-    for (let attempt = 0; attempt < 25; attempt++) {
+    for (let attempt = 0; attempt < 35; attempt++) {
       let queryBuilder;
       if (currentOp === 'upsert') {
         queryBuilder = supabase
@@ -1887,8 +1902,10 @@ export async function saveStoreSettingsToStore(
 
 export interface CreateOrderInput {
   customerName: string;
+  customerEmail?: string;
   customerPhone: string;
   state: string;
+  city?: string;
   deliveryAddress: string;
   deliveryLocation: DeliveryLocation;
   deliveryNote: string;
@@ -1905,6 +1922,7 @@ interface StoredOrderMeta {
   customerId?: string;
   customerEmail?: string;
   state?: string;
+  city?: string;
   deliveryAddress?: string;
   deliveryLocation?: string;
   deliveryNote?: string;
@@ -2048,13 +2066,21 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
         fallbackOrderNum
     ),
     customerId: String(
-      data.customerId ?? data.customer_id ?? orderMeta?.customerId ?? ''
+      data.user_id ??
+        data.userId ??
+        data.customerId ??
+        data.customer_id ??
+        orderMeta?.customerId ??
+        ''
     ),
     customerName: String(
       data.customerName ?? data.customer_name ?? data.name ?? ''
     ),
     customerPhone: String(
-      data.customerPhone ?? data.customer_phone ?? data.phone ?? ''
+      data.phone ??
+        data.customerPhone ??
+        data.customer_phone ??
+        ''
     ),
     customerEmail: data.customerEmail
       ? String(data.customerEmail)
@@ -2062,11 +2088,12 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
       ? String(data.customer_email)
       : orderMeta?.customerEmail,
     state: String(data.state ?? orderMeta?.state ?? 'Lagos'),
+    city: String(data.city ?? orderMeta?.city ?? ''),
     deliveryAddress: String(
-      data.deliveryAddress ??
+      data.address ??
+        data.deliveryAddress ??
         data.delivery_address ??
         data.customer_address ??
-        data.address ??
         orderMeta?.deliveryAddress ??
         ''
     ),
@@ -2116,7 +2143,29 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
 export async function submitCustomerOrder(
   input: CreateOrderInput
 ): Promise<Order> {
-  const customerName = input.customerName.trim().slice(0, 100);
+  // Enforce authenticated Supabase user — never allow guest checkout
+  const { data: sessionRes } = await supabase.auth.getSession();
+  const authUser = sessionRes?.session?.user ?? null;
+  if (!authUser) {
+    throw new Error('Please login or create account to place your order');
+  }
+
+  const authUid = authUser.id;
+  const authEmail = (authUser.email ?? currentStoreUserSnapshot?.email ?? '')
+    .trim()
+    .toLowerCase();
+  if (!authEmail) {
+    throw new Error('Please login or create account to place your order');
+  }
+
+  const authMeta = (authUser.user_metadata ?? {}) as Record<string, unknown>;
+  const profileNameFallback = String(
+    authMeta.full_name ?? authMeta.name ?? currentStoreUserSnapshot?.displayName ?? ''
+  ).trim();
+  const customerName = (input.customerName.trim() || profileNameFallback).slice(
+    0,
+    100
+  );
   if (customerName.length < 2) {
     throw new Error('Please enter your full name.');
   }
@@ -2127,6 +2176,10 @@ export async function submitCustomerOrder(
   const state = input.state.trim().slice(0, 60);
   if (state.length < 2) {
     throw new Error('Please enter your delivery state.');
+  }
+  const city = (input.city ?? state).trim().slice(0, 80);
+  if (city.length < 2) {
+    throw new Error('Please enter your delivery city.');
   }
   const deliveryAddress = input.deliveryAddress.trim().slice(0, 250);
   if (deliveryAddress.length < 5) {
@@ -2180,15 +2233,15 @@ export async function submitCustomerOrder(
   const deliveryFeeNgn = Math.max(0, Math.round(input.deliveryFeeNgn));
   const totalNgn = subtotalNgn + deliveryFeeNgn;
 
-  const customerId = currentStoreUserSnapshot?.uid ?? '';
-  const customerEmail = currentStoreUserSnapshot?.email ?? '';
+  const customerId = authUid;
+  const customerEmail = authEmail;
   const rawOrderId = generateSafeId('ord');
   const orderId = deterministicUuidFromKey(rawOrderId);
   const shortCode = Math.floor(1000 + Math.random() * 9000);
   const orderNumber = `GV-${shortCode}`;
   const nowIso = new Date().toISOString();
   const cleanLocation = input.deliveryLocation.trim().slice(0, 120);
-  const fullAddress = `${deliveryAddress} — ${cleanLocation} (${state})`;
+  const fullAddress = `${deliveryAddress} — ${city}, ${state} (${cleanLocation})`;
   const initialStatus: OrderStatus = 'Awaiting Verification';
 
   saveOrderMetaEntry(orderId, {
@@ -2196,6 +2249,7 @@ export async function submitCustomerOrder(
     customerId,
     customerEmail,
     state,
+    city,
     deliveryAddress,
     deliveryLocation: cleanLocation,
     deliveryNote,
@@ -2207,10 +2261,35 @@ export async function submitCustomerOrder(
     adminSeen: false,
   });
 
-  // Matches exact public.orders table columns in Supabase:
-  // id (uuid), customer_name, customer_phone, customer_address, items, total, payment_method, status, created_at
+  // Primary Supabase payload with user_id, customer_email, customer_name, phone, address, city, items, total, status
+  // adaptiveWriteRow automatically strips any alias columns not present in the target orders table.
+  const primarySupabaseOrderPayload: Record<string, unknown> = {
+    id: orderId,
+    user_id: customerId,
+    customer_email: customerEmail,
+    customer_name: customerName,
+    phone: customerPhone,
+    customer_phone: customerPhone,
+    address: deliveryAddress,
+    customer_address: fullAddress,
+    city,
+    state,
+    delivery_location: cleanLocation,
+    delivery_note: deliveryNote,
+    order_number: orderNumber,
+    items: supabaseItems,
+    subtotal_ngn: subtotalNgn,
+    delivery_fee_ngn: deliveryFeeNgn,
+    total: totalNgn,
+    payment_method: 'Bank Transfer',
+    status: initialStatus,
+    created_at: nowIso,
+  };
+
   const exactSupabaseOrderPayload: Record<string, unknown> = {
     id: orderId,
+    user_id: customerId,
+    customer_email: customerEmail,
     customer_name: customerName,
     customer_phone: customerPhone,
     customer_address: fullAddress,
@@ -2224,11 +2303,15 @@ export async function submitCustomerOrder(
   const snakePayload: Record<string, unknown> = {
     id: orderId,
     order_number: orderNumber,
+    user_id: customerId,
     customer_id: customerId,
     customer_email: customerEmail,
     customer_name: customerName,
+    phone: customerPhone,
     customer_phone: customerPhone,
+    city,
     state,
+    address: deliveryAddress,
     delivery_address: deliveryAddress,
     delivery_location: cleanLocation,
     delivery_note: deliveryNote,
@@ -2247,10 +2330,12 @@ export async function submitCustomerOrder(
   const camelPayload: Record<string, unknown> = {
     id: orderId,
     orderNumber,
+    userId: customerId,
     customerId,
     customerEmail,
     customerName,
     customerPhone,
+    city,
     state,
     deliveryAddress,
     deliveryLocation: cleanLocation,
@@ -2269,8 +2354,18 @@ export async function submitCustomerOrder(
 
   const payloads =
     detectedOrderColumnStyle === 'camel'
-      ? [exactSupabaseOrderPayload, camelPayload, snakePayload]
-      : [exactSupabaseOrderPayload, snakePayload, camelPayload];
+      ? [
+          primarySupabaseOrderPayload,
+          exactSupabaseOrderPayload,
+          camelPayload,
+          snakePayload,
+        ]
+      : [
+          primarySupabaseOrderPayload,
+          exactSupabaseOrderPayload,
+          snakePayload,
+          camelPayload,
+        ];
 
   const fallbackOrder: Order = {
     id: orderId,
@@ -2280,6 +2375,7 @@ export async function submitCustomerOrder(
     customerName,
     customerPhone,
     state,
+    city,
     deliveryAddress,
     deliveryLocation: input.deliveryLocation,
     deliveryNote,
@@ -2301,7 +2397,7 @@ export async function submitCustomerOrder(
     saveLocalOrderHistory(mapped, customerEmail);
     return mapped;
   } catch (error) {
-    // Still preserve order locally so customer checkout never fails silently if Supabase blocks writes
+    // Still preserve order locally keyed to this user if RLS blocks client insert
     saveLocalOrderHistory(fallbackOrder, customerEmail);
     if (isPermissionDeniedError(error)) {
       return fallbackOrder;
@@ -2342,25 +2438,46 @@ export async function fetchAllOrders(_forceRefresh = false): Promise<Order[]> {
   return mapped;
 }
 
-export async function fetchUserOrders(
-  uid: string,
-  email?: string,
-  phone?: string
-): Promise<Order[]> {
-  const all = await fetchAllOrders(true);
-  const local = getAllLocalOrders();
-  const seen = new Set(all.map((o) => o.id));
-  const combined = [...all, ...local.filter((o) => !seen.has(o.id))];
-  const targetEmail = email?.trim().toLowerCase() || '';
-  const normPhone = (phone ?? '').replace(/\D/g, '').slice(-10);
-  return combined.filter(
-    (o) =>
-      (uid && o.customerId === uid) ||
-      (targetEmail && o.customerEmail?.trim().toLowerCase() === targetEmail) ||
-      (normPhone.length >= 7 &&
-        !o.customerId &&
-        !o.customerEmail &&
-        o.customerPhone.replace(/\D/g, '').slice(-10) === normPhone)
+export async function fetchUserOrders(uid: string): Promise<Order[]> {
+  const cleanUid = uid.trim();
+  if (!cleanUid) return [];
+
+  let remoteOrders: Order[] = [];
+  const { data, error } = await supabase
+    .from('orders')
+    .select('*')
+    .eq('user_id', cleanUid)
+    .order('created_at', { ascending: false });
+
+  if (!error) {
+    remoteOrders = ((data ?? []) as Record<string, unknown>[])
+      .map(mapOrderRow)
+      .filter((o) => o.customerId === cleanUid);
+  } else if (extractMissingColumnFromError(error) === 'user_id') {
+    const byCustomer = await supabase
+      .from('orders')
+      .select('*')
+      .eq('customer_id', cleanUid)
+      .order('created_at', { ascending: false });
+    if (!byCustomer.error) {
+      remoteOrders = ((byCustomer.data ?? []) as Record<string, unknown>[])
+        .map(mapOrderRow)
+        .filter((o) => o.customerId === cleanUid);
+    } else {
+      const all = await fetchAllOrders(true);
+      remoteOrders = all.filter((o) => o.customerId === cleanUid);
+    }
+  } else if (!isPermissionDeniedError(error)) {
+    const all = await fetchAllOrders(true);
+    remoteOrders = all.filter((o) => o.customerId === cleanUid);
+  }
+
+  const localOwned = getAllLocalOrders().filter(
+    (o) => o.customerId === cleanUid
+  );
+  const seen = new Set(remoteOrders.map((o) => o.id));
+  return [...remoteOrders, ...localOwned.filter((o) => !seen.has(o.id))].sort(
+    (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
   );
 }
 
@@ -2447,8 +2564,27 @@ export async function fetchAllCustomersFromStore(
   const localAccs = getLocalAccounts();
   const result = new Map<string, UserProfile>();
 
+  const { data } = await supabase
+    .from('profiles')
+    .select('id, full_name, email, phone, created_at')
+    .limit(500);
+  if (Array.isArray(data)) {
+    for (const raw of data as Record<string, unknown>[]) {
+      const email = String(raw.email ?? '').trim().toLowerCase();
+      if (!email) continue;
+      result.set(email, {
+        uid: String(raw.id ?? ''),
+        name: String(raw.full_name ?? raw.name ?? 'Valued Customer').trim(),
+        phone: String(raw.phone ?? '').trim(),
+        email,
+        createdAt: raw.created_at ? new Date(String(raw.created_at)) : undefined,
+      });
+    }
+  }
+
   Object.values(profilesMap).forEach((p) => {
-    if (p.email) result.set(p.email.toLowerCase(), p);
+    const key = p.email?.trim().toLowerCase();
+    if (key && !result.has(key)) result.set(key, p);
   });
   localAccs.forEach((a) => {
     const key = a.email.trim().toLowerCase();
@@ -2466,14 +2602,60 @@ export async function fetchAllCustomersFromStore(
 
 export async function fetchUserProfile(user: StoreUser): Promise<UserProfile> {
   const profilesMap = loadLocalProfilesMap();
-  const existing = profilesMap[user.uid] ?? profilesMap[user.email.toLowerCase()];
-  if (existing) return existing;
-  return {
+  const cached = profilesMap[user.uid] ?? profilesMap[user.email.toLowerCase()];
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', user.uid)
+    .maybeSingle();
+
+  if (!error && data && typeof data === 'object') {
+    const row = data as Record<string, unknown>;
+    const resolved: UserProfile = {
+      uid: user.uid,
+      name:
+        String(row.full_name ?? row.name ?? '').trim() ||
+        cached?.name ||
+        user.displayName ||
+        'Valued Customer',
+      phone:
+        String(row.phone ?? '').trim() || cached?.phone || user.phone || '',
+      email:
+        String(row.email ?? '').trim().toLowerCase() ||
+        user.email.toLowerCase(),
+      createdAt: row.created_at ? new Date(String(row.created_at)) : undefined,
+    };
+
+    try {
+      profilesMap[user.uid] = resolved;
+      profilesMap[resolved.email] = resolved;
+      window.localStorage.setItem(LOCAL_PROFILES_KEY, JSON.stringify(profilesMap));
+    } catch {
+      // Ignore storage quota issues
+    }
+    return resolved;
+  }
+
+  const fallback: UserProfile = {
     uid: user.uid,
-    name: user.displayName || 'Valued Customer',
-    phone: user.phone || '',
-    email: user.email || '',
+    name: cached?.name || user.displayName || 'Valued Customer',
+    phone: cached?.phone || user.phone || '',
+    email: user.email || cached?.email || '',
   };
+
+  if (!error && !data) {
+    await upsertSupabaseProfileRow({
+      id: user.uid,
+      fullName: fallback.name,
+      email: fallback.email,
+      phone: fallback.phone,
+    }).catch(() => {
+      // Ignore if profiles table/RLS isn't configured yet
+    });
+  }
+
+  return fallback;
 }
 
 export async function saveUserProfile(
@@ -2492,6 +2674,15 @@ export async function saveUserProfile(
     phone: cleanPhone,
     email: cleanEmail,
   };
+
+  await upsertSupabaseProfileRow({
+    id: profile.uid,
+    fullName: cleanName,
+    email: cleanEmail,
+    phone: cleanPhone,
+  }).catch(() => {
+    // Non-fatal if profiles table/RLS isn't ready yet
+  });
 
   try {
     const profilesMap = loadLocalProfilesMap();
@@ -2512,7 +2703,7 @@ export async function saveUserProfile(
       data: { full_name: cleanName, phone: cleanPhone },
     })
     .catch(() => {
-      // Non-fatal if offline or local session
+      // Non-fatal if offline
     });
 
   return saved;

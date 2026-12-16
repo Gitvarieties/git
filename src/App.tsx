@@ -33,6 +33,7 @@ import {
   fetchSavedItems,
   fetchStoreCategories,
   fetchStoreSettings,
+  fetchUserProfile,
   generateSafeId,
   getCachedCatalogProductsImmediate,
   getCurrentStoreUser,
@@ -96,6 +97,7 @@ import {
   type ProductReview,
   type SavedItem,
   type StoreSettings,
+  type UserProfile,
 } from './types';
 
 const LOCAL_REVIEWS_KEY = 'git_varieties_product_reviews';
@@ -287,9 +289,11 @@ function StorefrontApp() {
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<StoreUser | null>(null);
+  const [customerProfile, setCustomerProfile] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [accessDeniedMsg, setAccessDeniedMsg] = useState<string | null>(null);
-  const [isGuest, setIsGuest] = useState(false);
+  const [authPromptMessage, setAuthPromptMessage] = useState<string | null>(null);
+  const [pendingCheckoutAfterLogin, setPendingCheckoutAfterLogin] = useState(false);
   const [recoveryModalOpen, setRecoveryModalOpen] = useState(false);
   const [recoveryPassword, setRecoveryPassword] = useState('');
   const [recoveryConfirm, setRecoveryConfirm] = useState('');
@@ -485,10 +489,21 @@ function StorefrontApp() {
       setIsAdmin(adminAccess);
       setAuthReady(true);
       if (storeUser) {
-        setIsGuest(false);
         if (adminAccess) {
           setAccessDeniedMsg(null);
         }
+        void fetchUserProfile(storeUser)
+          .then((prof) => setCustomerProfile(prof))
+          .catch(() => {
+            setCustomerProfile({
+              uid: storeUser.uid,
+              name: storeUser.displayName || 'Valued Customer',
+              phone: storeUser.phone || '',
+              email: storeUser.email || '',
+            });
+          });
+      } else {
+        setCustomerProfile(null);
       }
     });
 
@@ -592,23 +607,24 @@ function StorefrontApp() {
     storeSettings.tagline,
   ]);
 
-  // Redirect already logged-in users away from /signin or /signup,
-  // and logged-out non-guest users accessing /me directly to /signin.
-  // /admin renders Admin Login when signed out and Admin Dashboard when signed in as admin.
+  // Redirect already logged-in users away from /signin or /signup.
+  // /me renders Login / Sign Up buttons when signed out, and profile + My Orders + Logout when signed in.
   useEffect(() => {
     if (!authReady) return;
     if (user && (activePage === 'signin' || activePage === 'signup')) {
       const adminUser = isVerifiedAdmin(user);
+      setAuthPromptMessage(null);
+      const resumeCheckout = pendingCheckoutAfterLogin && !adminUser;
+      setPendingCheckoutAfterLogin(false);
       window.history.replaceState({}, '', adminUser ? '/admin' : '/');
       setActivePage(adminUser ? 'admin' : 'home');
       setActiveHomeSection('home');
       setActiveBottomTab(adminUser ? 'me' : 'home');
-    } else if (!user && !isGuest && activePage === 'me') {
-      window.history.replaceState({}, '', '/signin');
-      setActivePage('signin');
-      setActiveBottomTab('me');
+      if (resumeCheckout && cartItems.length > 0) {
+        setCartOpen(true);
+      }
     }
-  }, [authReady, user, isAdmin, isGuest, activePage]);
+  }, [authReady, user, isAdmin, activePage, pendingCheckoutAfterLogin, cartItems.length]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -651,6 +667,21 @@ function StorefrontApp() {
       // Ignore storage quota issues
     }
   }, [savedItems, user]);
+
+  useEffect(() => {
+    if (!cartOpen || !user) return;
+    let cancelled = false;
+    void fetchUserProfile(user)
+      .then((prof) => {
+        if (!cancelled) setCustomerProfile(prof);
+      })
+      .catch(() => {
+        // Keep current profile snapshot
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cartOpen, user]);
 
   useEffect(() => {
     try {
@@ -1020,10 +1051,11 @@ function StorefrontApp() {
 
   const handleNavigate = (page: ActivePage, sectionId?: string) => {
     let targetPage: ActivePage = page;
-    if (page === 'me' && !user && !isGuest) {
-      targetPage = 'signin';
-    } else if ((page === 'signin' || page === 'signup') && user) {
+    if ((page === 'signin' || page === 'signup') && user) {
       targetPage = isVerifiedAdmin(user) ? 'admin' : 'home';
+    }
+    if (page !== 'signin' && page !== 'signup') {
+      setAuthPromptMessage(null);
     }
 
     if (targetPage === 'blog') {
@@ -1144,8 +1176,8 @@ function StorefrontApp() {
 
   const handleAdminLogout = async () => {
     signOutLocalAccount();
-    setIsGuest(false);
     setIsAdmin(false);
+    setCustomerProfile(null);
     if (user) {
       await signOutAdmin();
     }
@@ -1239,7 +1271,6 @@ function StorefrontApp() {
             onLogout={handleAdminLogout}
             onAdminAuthenticated={(signedInUser) => {
               setUser(signedInUser);
-              setIsGuest(false);
               setIsAdmin(isVerifiedAdmin(signedInUser));
               setAccessDeniedMsg(null);
             }}
@@ -1251,46 +1282,46 @@ function StorefrontApp() {
         ) : activePage === 'signin' ? (
           <SignInPage
             onNavigateToSignUp={() => handleNavigate('signup')}
+            authPromptMessage={authPromptMessage}
             onAuthSuccess={() => {
-              setIsGuest(false);
+              setAuthPromptMessage(null);
               const currentUser = getCurrentStoreUser();
               const adminUser = isVerifiedAdmin(currentUser);
               if (currentUser) setUser(currentUser);
               setIsAdmin(adminUser);
               setAccessDeniedMsg(null);
+              const resumeCheckout = pendingCheckoutAfterLogin && !adminUser;
+              setPendingCheckoutAfterLogin(false);
               window.history.pushState({}, '', adminUser ? '/admin' : '/');
               setActivePage(adminUser ? 'admin' : 'home');
               setActiveBottomTab(adminUser ? 'me' : 'home');
+              if (resumeCheckout && cartItems.length > 0) {
+                setCartOpen(true);
+              }
               window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onContinueAsGuest={() => {
-              setIsGuest(true);
-              window.history.pushState({}, '', '/me');
-              setActivePage('me');
-              setActiveBottomTab('me');
             }}
             storeSettings={storeSettings}
           />
         ) : activePage === 'signup' ? (
           <SignUpPage
             onNavigateToSignIn={() => handleNavigate('signin')}
+            authPromptMessage={authPromptMessage}
             onAuthSuccess={() => {
-              setIsGuest(false);
+              setAuthPromptMessage(null);
               const currentUser = getCurrentStoreUser();
               const adminUser = isVerifiedAdmin(currentUser);
               if (currentUser) setUser(currentUser);
               setIsAdmin(adminUser);
               setAccessDeniedMsg(null);
+              const resumeCheckout = pendingCheckoutAfterLogin && !adminUser;
+              setPendingCheckoutAfterLogin(false);
               window.history.pushState({}, '', adminUser ? '/admin' : '/');
               setActivePage(adminUser ? 'admin' : 'home');
               setActiveBottomTab(adminUser ? 'me' : 'home');
+              if (resumeCheckout && cartItems.length > 0) {
+                setCartOpen(true);
+              }
               window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onContinueAsGuest={() => {
-              setIsGuest(true);
-              window.history.pushState({}, '', '/me');
-              setActivePage('me');
-              setActiveBottomTab('me');
             }}
             storeSettings={storeSettings}
           />
@@ -1336,21 +1367,14 @@ function StorefrontApp() {
           <MePage
             user={user}
             authReady={authReady}
-            isGuest={isGuest}
             isAdmin={isAdmin}
             newOrdersCount={adminNewOrdersCount}
             onOpenAdminDashboard={() => handleNavigate('admin')}
-            onNavigateToSignIn={() => {
-              setIsGuest(false);
-              handleNavigate('signin');
-            }}
-            onNavigateToSignUp={() => {
-              setIsGuest(false);
-              handleNavigate('signup');
-            }}
+            onNavigateToSignIn={() => handleNavigate('signin')}
+            onNavigateToSignUp={() => handleNavigate('signup')}
             onLoggedOut={() => {
-              setIsGuest(false);
               setIsAdmin(false);
+              setCustomerProfile(null);
               handleNavigate('signin');
             }}
             savedItems={savedItems}
@@ -1801,6 +1825,14 @@ function StorefrontApp() {
         onOrderCreated={(order) =>
           saveLocalOrderHistory(order, user?.email || '')
         }
+        user={user}
+        userProfile={customerProfile}
+        onRequireLoginForCheckout={(msg) => {
+          setCartOpen(false);
+          setPendingCheckoutAfterLogin(true);
+          setAuthPromptMessage(msg);
+          handleNavigate('signin');
+        }}
         defaultCustomerName={user?.displayName || ''}
         storeSettings={storeSettings}
       />

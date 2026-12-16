@@ -19,14 +19,14 @@ import { WhatsAppIcon } from './SocialIcons';
 interface SignUpPageProps {
   onNavigateToSignIn: () => void;
   onAuthSuccess: () => void;
-  onContinueAsGuest: () => void;
+  authPromptMessage?: string | null;
   storeSettings?: StoreSettings;
 }
 
 export function SignUpPage({
   onNavigateToSignIn,
   onAuthSuccess,
-  onContinueAsGuest,
+  authPromptMessage = null,
   storeSettings = DEFAULT_STORE_SETTINGS,
 }: SignUpPageProps) {
   const [name, setName] = useState('');
@@ -44,6 +44,10 @@ export function SignUpPage({
 
     if (name.trim().length < 2) {
       setErrorMessage('Please enter your Full Name.');
+      return;
+    }
+    if (!/^[0-9+\-\s()]{7,24}$/.test(phone.trim())) {
+      setErrorMessage('Please enter a valid Phone Number (at least 7 digits).');
       return;
     }
     if (password.length < 6) {
@@ -110,6 +114,15 @@ export function SignUpPage({
           </p>
         </div>
 
+        {authPromptMessage && !errorMessage && (
+          <div
+            role="status"
+            className="mb-4 p-3 rounded-lg bg-[#FFFBEB] border border-[#F3DC96] text-xs font-semibold text-[#7C560A]"
+          >
+            {authPromptMessage}
+          </div>
+        )}
+
         {errorMessage && (
           <div
             role="alert"
@@ -152,7 +165,7 @@ export function SignUpPage({
               htmlFor="signup-phone"
               className="block text-xs font-semibold text-[#1E122B] mb-1"
             >
-              Phone Number
+              Phone Number *
             </label>
             <div className="relative">
               <Phone
@@ -163,6 +176,8 @@ export function SignUpPage({
                 id="signup-phone"
                 type="tel"
                 autoComplete="tel"
+                required
+                minLength={7}
                 maxLength={24}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
@@ -296,14 +311,6 @@ export function SignUpPage({
             className="w-full h-11 px-4 border border-[#D4C3E8] bg-[#FAF8FB] text-[#1E122B] text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] disabled:opacity-60 transition-colors cursor-pointer"
           >
             Continue with Google
-          </button>
-
-          <button
-            type="button"
-            onClick={onContinueAsGuest}
-            className="w-full h-10 px-4 text-[#57486B] hover:text-[#1E122B] text-sm font-medium rounded-lg hover:bg-[#FAF8FB] transition-colors cursor-pointer"
-          >
-            Continue as Guest
           </button>
         </div>
 

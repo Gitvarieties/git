@@ -11,14 +11,14 @@ import { WhatsAppIcon } from './SocialIcons';
 interface SignInPageProps {
   onNavigateToSignUp: () => void;
   onAuthSuccess: () => void;
-  onContinueAsGuest: () => void;
+  authPromptMessage?: string | null;
   storeSettings?: StoreSettings;
 }
 
 export function SignInPage({
   onNavigateToSignUp,
   onAuthSuccess,
-  onContinueAsGuest,
+  authPromptMessage = null,
   storeSettings = DEFAULT_STORE_SETTINGS,
 }: SignInPageProps) {
   const [email, setEmail] = useState('');
@@ -108,6 +108,15 @@ export function SignInPage({
             Sign in to view your profile, saved items, and order history on any device.
           </p>
         </div>
+
+        {authPromptMessage && !errorMessage && !resetSuccessMsg && (
+          <div
+            role="status"
+            className="mb-4 p-3 rounded-lg bg-[#FFFBEB] border border-[#F3DC96] text-xs font-semibold text-[#7C560A]"
+          >
+            {authPromptMessage}
+          </div>
+        )}
 
         {errorMessage && (
           <div
@@ -287,14 +296,6 @@ export function SignInPage({
             className="w-full h-11 px-4 border border-[#D4C3E8] bg-[#FAF8FB] text-[#1E122B] text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] disabled:opacity-60 transition-colors cursor-pointer"
           >
             Continue with Google
-          </button>
-
-          <button
-            type="button"
-            onClick={onContinueAsGuest}
-            className="w-full h-10 px-4 text-[#57486B] hover:text-[#1E122B] text-sm font-medium rounded-lg hover:bg-[#FAF8FB] transition-colors cursor-pointer"
-          >
-            Continue as Guest
           </button>
         </div>
 

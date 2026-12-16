@@ -32,7 +32,6 @@ import { WhatsAppIcon } from './SocialIcons';
 interface MePageProps {
   user: StoreUser | null;
   authReady: boolean;
-  isGuest: boolean;
   isAdmin?: boolean;
   newOrdersCount?: number;
   onOpenAdminDashboard?: () => void;
@@ -135,7 +134,6 @@ function OrderStatusTimeline({ status }: { status: Order['status'] }) {
 export function MePage({
   user,
   authReady,
-  isGuest,
   isAdmin = false,
   newOrdersCount = 0,
   onOpenAdminDashboard,
@@ -199,11 +197,7 @@ export function MePage({
     const loadOrders = async (showSpinner: boolean) => {
       if (showSpinner) setOrdersLoading(true);
       try {
-        const list = await fetchUserOrders(
-          user.uid,
-          user.email,
-          profile?.phone
-        );
+        const list = await fetchUserOrders(user.uid);
         if (!cancelled) setOrders(list);
       } catch {
         if (!cancelled && showSpinner) setOrders([]);
@@ -223,7 +217,7 @@ export function MePage({
       cancelled = true;
       window.removeEventListener('focus', handleFocus);
     };
-  }, [user, activeTab, profile?.phone]);
+  }, [user, activeTab]);
 
   const handleLogOut = async () => {
     await signOutAdmin();
@@ -276,8 +270,8 @@ export function MePage({
     );
   }
 
-  // NOT LOGGED IN & NOT IN GUEST MODE -> Prompt Clean Entry to /signin or /signup
-  if (!user && !isGuest) {
+  // NOT LOGGED IN -> Show Login / Sign Up buttons
+  if (!user) {
     return (
       <section className="max-w-md mx-auto px-4 py-14">
         <div className="bg-white border border-[#E8DFF0] rounded-2xl p-6 sm:p-8 text-center shadow-sm space-y-4">
@@ -289,7 +283,7 @@ export function MePage({
               My Account
             </h1>
             <p className="text-sm text-[#57486B] mt-1">
-              Sign in or create an account to view your orders, wishlist, and profile on any device.
+              Login or create an account to place orders, view your order timeline, and manage your profile.
             </p>
           </div>
           <div className="flex flex-col gap-2.5 pt-2">
@@ -298,139 +292,42 @@ export function MePage({
               onClick={onNavigateToSignIn}
               className="w-full h-11 px-4 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] transition-colors cursor-pointer"
             >
-              Sign In
+              Login
             </button>
             <button
               type="button"
               onClick={onNavigateToSignUp}
               className="w-full h-11 px-4 border border-[#5B21B6] text-[#5B21B6] bg-white text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] transition-colors cursor-pointer"
             >
-              Create Account
+              Sign Up
             </button>
           </div>
-        </div>
-      </section>
-    );
-  }
-
-  // GUEST MODE VIEW
-  if (!user && isGuest) {
-    return (
-      <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div className="bg-white border border-[#E8DFF0] rounded-2xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-          <div>
-            <p className="text-xs uppercase tracking-[0.16em] text-[#9A6E15] font-semibold">
-              Guest Shopper
-            </p>
-            <h1 className="font-display text-2xl font-semibold text-[#1E122B]">
-              Welcome, Guest
-            </h1>
-            <p className="text-sm text-[#57486B] mt-1">
-              Sign in or create an account anytime to save your profile and view orders across devices.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onNavigateToSignIn}
-              className="h-10 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={onNavigateToSignUp}
-              className="h-10 px-4 border border-[#5B21B6] text-[#5B21B6] bg-white text-sm font-semibold rounded-lg hover:bg-[#F4EFF8] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Create Account
-            </button>
-          </div>
-        </div>
-
-        <div className="bg-white border border-[#E8DFF0] rounded-2xl p-6 sm:p-8">
-          <div className="flex items-center justify-between mb-5">
-            <h2 className="font-display text-xl font-semibold text-[#1E122B]">
-              Saved Items ({savedItems.length})
-            </h2>
-            <button
-              type="button"
-              onClick={onShopNow}
-              className="text-sm font-semibold text-[#5B21B6] hover:underline cursor-pointer"
-            >
-              Browse Store
-            </button>
-          </div>
-
-          {savedItems.length === 0 ? (
-            <p className="text-sm text-[#57486B] py-6 text-center">
-              Tap the heart icon on any product to save it here.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {savedItems.map((item) => (
-                <div
-                  key={item.productId}
-                  className="flex items-center gap-3.5 p-3 border border-[#E8DFF0] rounded-xl"
-                >
-                  <img
-                    src={item.imageUrl}
-                    alt={item.name}
-                    referrerPolicy="no-referrer"
-                    className="w-16 h-16 rounded-lg object-cover bg-[#F4EFF8] shrink-0"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs text-[#6B5B7E]">{item.category}</p>
-                    <h3 className="text-sm font-semibold text-[#1E122B] truncate">
-                      {item.name}
-                    </h3>
-                    <p className="text-sm font-bold text-[#5B21B6] tabular-nums">
-                      {formatNaira(item.priceNgn)}
-                    </p>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleAddSavedToCart(item)}
-                      className="p-2 rounded-lg bg-[#5B21B6] text-white hover:bg-[#4C1D95] cursor-pointer"
-                      aria-label={`Add ${item.name} to cart`}
-                    >
-                      <ShoppingBag className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveSavedItem(item.productId)}
-                      className="p-2 rounded-lg border border-[#E8DFF0] text-[#842029] hover:bg-[#FDF2F4] cursor-pointer"
-                      aria-label={`Remove ${item.name}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       </section>
     );
   }
 
   const displayName =
-    profile?.name || user?.displayName || 'Valued Customer';
-  const displayEmail = profile?.email || user?.email || '';
+    profile?.name || user.displayName || 'Valued Customer';
+  const displayEmail = profile?.email || user.email || '';
+  const displayPhone = profile?.phone || user.phone || '';
 
-  // LOGGED-IN USER VIEW -> Welcome [Name], Profile, My Orders, Wishlist, Log Out
+  // LOGGED-IN USER VIEW -> Welcome [Name], Email, Phone, My Orders, Logout
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
       {/* Account Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#E8DFF0]">
-        <div>
+        <div className="space-y-1">
           <p className="text-xs uppercase tracking-[0.16em] text-[#9A6E15] font-semibold">
             My Account
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1E122B]">
-            Welcome {displayName}
+            {displayName}
           </h1>
           <p className="text-sm text-[#57486B]">{displayEmail}</p>
+          {displayPhone && (
+            <p className="text-sm text-[#57486B] tabular-nums">{displayPhone}</p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
