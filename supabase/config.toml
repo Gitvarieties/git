@@ -10,4 +10,5 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.send-order-email]
+# Disable gateway JWT verification so pg_net database trigger POSTs reach the function directly
 verify_jwt = false
