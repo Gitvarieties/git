@@ -24,6 +24,12 @@ import {
   type UserProfile,
 } from '../types';
 import {
+  deriveReceiptFileName,
+  getSafeReceiptUrl,
+  uploadOrderReceiptToStorage,
+  type PreparedReceiptPayload,
+} from './receiptUtils';
+import {
   getAllLocalOrders,
   getLocalAccounts,
   getLocalCategoriesOverride,
@@ -1914,9 +1920,11 @@ export interface CreateOrderInput {
   items: OrderItem[];
   subtotalNgn: number;
   deliveryFeeNgn: number;
-  receiptDataUrl: string;
+  receiptFile?: PreparedReceiptPayload | null;
+  receiptDataUrl?: string;
   receiptFileName: string;
   hasConfirmedTransfer: boolean;
+  onProgress?: (stage: 'uploading_receipt' | 'creating_order') => void;
 }
 
 interface StoredOrderMeta {
@@ -2125,19 +2133,33 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
     subtotalNgn,
     deliveryFeeNgn,
     totalNgn,
-    receiptDataUrl: String(
-      data.receiptDataUrl ??
-        data.receipt_data_url ??
-        data.receipt_url ??
-        orderMeta?.receiptDataUrl ??
-        ''
-    ),
-    receiptFileName: String(
-      data.receiptFileName ??
+    ...(() => {
+      const safeReceiptUrl = getSafeReceiptUrl(
+        String(
+          data.receipt_url ??
+            data.payment_proof ??
+            data.payment_proof_url ??
+            data.payment_receipt ??
+            data.receipt_data_url ??
+            data.receiptDataUrl ??
+            orderMeta?.receiptDataUrl ??
+            ''
+        )
+      );
+      const storedReceiptFileName = String(
         data.receipt_file_name ??
-        orderMeta?.receiptFileName ??
-        ''
-    ),
+          data.receiptFileName ??
+          orderMeta?.receiptFileName ??
+          ''
+      ).trim();
+      return {
+        receiptUrl: safeReceiptUrl || undefined,
+        receiptDataUrl: safeReceiptUrl,
+        receiptFileName: safeReceiptUrl
+          ? deriveReceiptFileName(safeReceiptUrl, storedReceiptFileName)
+          : '',
+      };
+    })(),
     hasConfirmedTransfer: Boolean(
       data.hasConfirmedTransfer ??
         data.has_confirmed_transfer ??
@@ -2197,15 +2219,12 @@ export async function submitCustomerOrder(
   }
   const deliveryNote = input.deliveryNote.trim().slice(0, 300);
 
-  const receiptDataUrl = input.receiptDataUrl.trim();
+  const preuploadedReceiptUrl = getSafeReceiptUrl(input.receiptDataUrl);
+  const hasReceiptFile = Boolean(input.receiptFile?.blob && input.receiptFile.blob.size > 0);
+  const hasPreuploadedHttpsReceipt = preuploadedReceiptUrl.startsWith('https://');
   const receiptFileName = input.receiptFileName.trim().slice(0, 200);
-  if (receiptDataUrl.length < 10 || !receiptFileName) {
+  if ((!hasReceiptFile && !hasPreuploadedHttpsReceipt) || !receiptFileName) {
     throw new Error('Please upload your payment receipt (image or PDF).');
-  }
-  if (receiptDataUrl.length > 750000) {
-    throw new Error(
-      'Receipt file is too large. Please upload a clearer screenshot or smaller PDF.'
-    );
   }
   if (!input.hasConfirmedTransfer) {
     throw new Error('Please tick "I have sent the money" to place your order.');
@@ -2254,6 +2273,20 @@ export async function submitCustomerOrder(
   const fullAddress = `${deliveryAddress} — ${city}, ${state} (${cleanLocation})`;
   const initialStatus: OrderStatus = 'Awaiting Verification';
 
+  // Upload payment receipt to Supabase Storage ("receipts") BEFORE creating the order.
+  // If upload fails, throws "Receipt upload failed, try again" and blocks order submission.
+  let uploadedReceiptUrl = preuploadedReceiptUrl;
+  if (hasReceiptFile && input.receiptFile) {
+    input.onProgress?.('uploading_receipt');
+    uploadedReceiptUrl = await uploadOrderReceiptToStorage({
+      receipt: input.receiptFile,
+      orderId,
+      userId: customerId,
+    });
+  }
+
+  input.onProgress?.('creating_order');
+
   saveOrderMetaEntry(orderId, {
     orderNumber,
     customerId,
@@ -2265,13 +2298,13 @@ export async function submitCustomerOrder(
     deliveryNote,
     subtotalNgn,
     deliveryFeeNgn,
-    receiptDataUrl,
+    receiptDataUrl: uploadedReceiptUrl,
     receiptFileName,
     hasConfirmedTransfer: true,
     adminSeen: false,
   });
 
-  // Primary Supabase payload with user_id, customer_email, customer_name, phone, address, city, items, total, status
+  // Primary Supabase payload with user_id, customer_email, customer_name, phone, address, city, items, total, receipt_url, status.
   // adaptiveWriteRow automatically strips any alias columns not present in the target orders table.
   const primarySupabaseOrderPayload: Record<string, unknown> = {
     id: orderId,
@@ -2292,6 +2325,9 @@ export async function submitCustomerOrder(
     delivery_fee_ngn: deliveryFeeNgn,
     total: totalNgn,
     payment_method: 'Bank Transfer',
+    receipt_url: uploadedReceiptUrl,
+    payment_proof: uploadedReceiptUrl,
+    receipt_file_name: receiptFileName,
     status: initialStatus,
     created_at: nowIso,
   };
@@ -2306,6 +2342,8 @@ export async function submitCustomerOrder(
     items: supabaseItems,
     total: totalNgn,
     payment_method: 'Bank Transfer',
+    receipt_url: uploadedReceiptUrl,
+    payment_proof: uploadedReceiptUrl,
     status: initialStatus,
     created_at: nowIso,
   };
@@ -2329,7 +2367,9 @@ export async function submitCustomerOrder(
     subtotal_ngn: subtotalNgn,
     delivery_fee_ngn: deliveryFeeNgn,
     total_ngn: totalNgn,
-    receipt_data_url: receiptDataUrl,
+    receipt_url: uploadedReceiptUrl,
+    payment_proof: uploadedReceiptUrl,
+    receipt_data_url: uploadedReceiptUrl,
     receipt_file_name: receiptFileName,
     has_confirmed_transfer: true,
     status: initialStatus,
@@ -2354,7 +2394,8 @@ export async function submitCustomerOrder(
     subtotalNgn,
     deliveryFeeNgn,
     totalNgn,
-    receiptDataUrl,
+    receiptUrl: uploadedReceiptUrl,
+    receiptDataUrl: uploadedReceiptUrl,
     receiptFileName,
     hasConfirmedTransfer: true,
     status: initialStatus,
@@ -2393,7 +2434,8 @@ export async function submitCustomerOrder(
     subtotalNgn,
     deliveryFeeNgn,
     totalNgn,
-    receiptDataUrl,
+    receiptUrl: uploadedReceiptUrl,
+    receiptDataUrl: uploadedReceiptUrl,
     receiptFileName,
     hasConfirmedTransfer: true,
     status: initialStatus,
@@ -2403,6 +2445,20 @@ export async function submitCustomerOrder(
 
   try {
     const saved = await adaptiveWriteRow('orders', 'insert', orderId, payloads);
+    if (
+      saved &&
+      !saved.receipt_url &&
+      !saved.payment_proof &&
+      !saved.payment_proof_url &&
+      !saved.payment_receipt &&
+      !saved.receipt_data_url &&
+      !saved.receiptDataUrl &&
+      !saved.receiptUrl
+    ) {
+      console.warn(
+        'Order created without a receipt column on public.orders. Run the 20261218_receipts_storage_and_column.sql migration to persist receipt_url.'
+      );
+    }
     const mapped = saved ? mapOrderRow(saved) : fallbackOrder;
     saveLocalOrderHistory(mapped, customerEmail);
     return mapped;

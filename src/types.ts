@@ -405,6 +405,7 @@ export interface Order {
   subtotalNgn: number;
   deliveryFeeNgn: number;
   totalNgn: number;
+  receiptUrl?: string;
   receiptDataUrl: string;
   receiptFileName: string;
   hasConfirmedTransfer: boolean;

@@ -13,6 +13,7 @@ import {
   DollarSign,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
@@ -49,6 +50,13 @@ import {
   compressImageToDataUrl,
   uploadProductImagePreferStorage,
 } from '../lib/imageUtils';
+import {
+  deriveReceiptFileName,
+  getSafeReceiptUrl,
+  isEmbeddableReceiptPdfUrl,
+  isReceiptImageUrl,
+  isReceiptPdfUrl,
+} from '../lib/receiptUtils';
 import {
   isDirectVideoUrl,
   parseProductVideo,
@@ -444,10 +452,24 @@ export function AdminDashboard({
   const [previewReceiptOrder, setPreviewReceiptOrder] = useState<Order | null>(
     null
   );
+  const [brokenReceiptThumbs, setBrokenReceiptThumbs] = useState<
+    Record<string, boolean>
+  >({});
 
   useEffect(() => {
     setPackedItemIndices({});
   }, [selectedOrderDetail?.id]);
+
+  useEffect(() => {
+    if (!previewReceiptOrder) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPreviewReceiptOrder(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewReceiptOrder]);
 
   useEffect(() => {
     if (!selectedOrderDetail || previewReceiptOrder) return;
@@ -3399,6 +3421,7 @@ export function AdminDashboard({
                           <th className="py-3.5 px-4">Location / State</th>
                           <th className="py-3.5 px-4 text-right">Total (₦)</th>
                           <th className="py-3.5 px-4">Status &amp; Next Action</th>
+                          <th className="py-3.5 px-4">Receipt</th>
                           <th className="py-3.5 px-4 text-right">Actions</th>
                         </tr>
                       </thead>
@@ -3416,6 +3439,13 @@ export function AdminDashboard({
                             0
                           );
                           const firstItemName = order.items[0]?.name ?? '';
+                          const safeReceiptUrl = getSafeReceiptUrl(
+                            order.receiptUrl || order.receiptDataUrl
+                          );
+                          const receiptIsImage =
+                            Boolean(safeReceiptUrl) &&
+                            isReceiptImageUrl(safeReceiptUrl, order.receiptFileName) &&
+                            !brokenReceiptThumbs[order.id];
                           return (
                             <tr
                               key={order.id}
@@ -3508,6 +3538,56 @@ export function AdminDashboard({
                                 </div>
                               </td>
                               <td
+                                className="py-3.5 px-4 whitespace-nowrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {safeReceiptUrl ? (
+                                  <div className="inline-flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleMarkOrderSeen(order.id);
+                                        setPreviewReceiptOrder(order);
+                                      }}
+                                      aria-label={`Preview receipt thumbnail for ${order.orderNumber}`}
+                                      className="w-10 h-10 rounded-md border border-[#D4C3E8] hover:border-[#5B21B6] bg-[#FAF8FB] overflow-hidden inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                                    >
+                                      {receiptIsImage ? (
+                                        <img
+                                          src={safeReceiptUrl}
+                                          alt={`Receipt for ${order.orderNumber}`}
+                                          loading="lazy"
+                                          onError={() =>
+                                            setBrokenReceiptThumbs((prev) => ({
+                                              ...prev,
+                                              [order.id]: true,
+                                            }))
+                                          }
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : (
+                                        <FileText className="w-4 h-4 text-[#5B21B6]" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleMarkOrderSeen(order.id);
+                                        setPreviewReceiptOrder(order);
+                                      }}
+                                      className="h-8 px-2.5 rounded-md border border-[#D4C3E8] bg-white text-[#1E122B] hover:border-[#5B21B6] hover:bg-[#F4EFF8] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Eye className="w-3.5 h-3.5 text-[#5B21B6]" />
+                                      <span>View Receipt</span>
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs text-[#7A6B8D]">
+                                    No receipt uploaded
+                                  </span>
+                                )}
+                              </td>
+                              <td
                                 className="py-3.5 px-4 text-right whitespace-nowrap"
                                 onClick={(e) => e.stopPropagation()}
                               >
@@ -3522,18 +3602,6 @@ export function AdminDashboard({
                                       {isOrderNew ? 'View Order' : 'Details'}
                                     </span>
                                   </button>
-                                  {order.receiptDataUrl && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        handleMarkOrderSeen(order.id);
-                                        setPreviewReceiptOrder(order);
-                                      }}
-                                      className="h-8 px-2.5 rounded-md border border-[#D4C3E8] text-[#1E122B] hover:bg-[#F4EFF8] text-xs font-medium cursor-pointer"
-                                    >
-                                      Receipt
-                                    </button>
-                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -5238,45 +5306,98 @@ export function AdminDashboard({
                     )}
                   </div>
 
-                  <div className="p-4 rounded-xl border border-[#E8DFF0] space-y-2">
+                  <div className="p-4 rounded-xl border border-[#E8DFF0] space-y-2.5">
                     <p className="text-xs font-semibold uppercase tracking-wider text-[#9A6E15]">
                       Payment Receipt
                     </p>
-                    {selectedOrderDetail.receiptDataUrl ? (
-                      <div className="space-y-2">
-                        <p className="text-xs text-[#1E122B] truncate">
-                          {selectedOrderDetail.receiptFileName ||
-                            `${selectedOrderDetail.orderNumber}-receipt`}
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPreviewReceiptOrder(selectedOrderDetail)
-                            }
-                            className="h-9 px-3 rounded-lg border border-[#5B21B6] text-[#5B21B6] text-xs font-semibold hover:bg-[#F4EFF8] inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View Receipt</span>
-                          </button>
-                          <a
-                            href={selectedOrderDetail.receiptDataUrl}
-                            download={
-                              selectedOrderDetail.receiptFileName ||
-                              `${selectedOrderDetail.orderNumber}-receipt`
-                            }
-                            className="h-9 px-3 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] inline-flex items-center gap-1.5"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Download</span>
-                          </a>
+                    {(() => {
+                      const detailReceiptUrl = getSafeReceiptUrl(
+                        selectedOrderDetail.receiptUrl ||
+                          selectedOrderDetail.receiptDataUrl
+                      );
+                      if (!detailReceiptUrl) {
+                        return (
+                          <p className="text-xs text-[#6B5B7E]">
+                            No receipt uploaded
+                          </p>
+                        );
+                      }
+                      const detailReceiptName = deriveReceiptFileName(
+                        detailReceiptUrl,
+                        selectedOrderDetail.receiptFileName,
+                        selectedOrderDetail.orderNumber
+                      );
+                      const detailIsImage =
+                        isReceiptImageUrl(detailReceiptUrl, detailReceiptName) &&
+                        !brokenReceiptThumbs[selectedOrderDetail.id];
+                      const isHttps = detailReceiptUrl.startsWith('https://');
+                      return (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewReceiptOrder(selectedOrderDetail)
+                              }
+                              aria-label={`Open payment receipt for ${selectedOrderDetail.orderNumber}`}
+                              className="w-14 h-14 rounded-lg border border-[#D4C3E8] hover:border-[#5B21B6] bg-[#FAF8FB] overflow-hidden inline-flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              {detailIsImage ? (
+                                <img
+                                  src={detailReceiptUrl}
+                                  alt={`Payment receipt for ${selectedOrderDetail.orderNumber}`}
+                                  onError={() =>
+                                    setBrokenReceiptThumbs((prev) => ({
+                                      ...prev,
+                                      [selectedOrderDetail.id]: true,
+                                    }))
+                                  }
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <FileText className="w-5 h-5 text-[#5B21B6]" />
+                              )}
+                            </button>
+                            <p className="text-xs text-[#1E122B] truncate min-w-0 flex-1">
+                              {detailReceiptName}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewReceiptOrder(selectedOrderDetail)
+                              }
+                              className="h-9 px-3 rounded-lg border border-[#5B21B6] text-[#5B21B6] text-xs font-semibold hover:bg-[#F4EFF8] inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View Receipt</span>
+                            </button>
+                            {isHttps && (
+                              <a
+                                href={detailReceiptUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="h-9 px-3 rounded-lg border border-[#D4C3E8] text-[#1E122B] text-xs font-semibold hover:bg-[#FAF8FB] inline-flex items-center gap-1.5"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>Open Tab</span>
+                              </a>
+                            )}
+                            <a
+                              href={detailReceiptUrl}
+                              download={detailReceiptName}
+                              target={isHttps ? '_blank' : undefined}
+                              rel={isHttps ? 'noopener noreferrer' : undefined}
+                              className="h-9 px-3 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] inline-flex items-center gap-1.5"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download</span>
+                            </a>
+                          </div>
                         </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#6B5B7E]">
-                        No receipt uploaded.
-                      </p>
-                    )}
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -6203,75 +6324,145 @@ export function AdminDashboard({
       )}
 
       {/* ================= VIEW RECEIPT MODAL ================= */}
-      {previewReceiptOrder && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1E122B]/70 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="receipt-modal-title"
-        >
-          <div className="w-full max-w-2xl bg-white border border-[#E8DFF0] rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="px-5 py-4 border-b border-[#E8DFF0] flex items-center justify-between gap-3">
-              <div>
-                <h2
-                  id="receipt-modal-title"
-                  className="font-display text-lg font-semibold text-[#1E122B]"
+      {previewReceiptOrder && (() => {
+        const safeReceiptUrl = getSafeReceiptUrl(
+          previewReceiptOrder.receiptUrl || previewReceiptOrder.receiptDataUrl
+        );
+        const receiptFileName = deriveReceiptFileName(
+          safeReceiptUrl,
+          previewReceiptOrder.receiptFileName,
+          previewReceiptOrder.orderNumber
+        );
+        const isImage = isReceiptImageUrl(safeReceiptUrl, receiptFileName);
+        const isPdf = isReceiptPdfUrl(safeReceiptUrl, receiptFileName);
+        const canEmbedPdf = isPdf && isEmbeddableReceiptPdfUrl(safeReceiptUrl);
+        const isHttps = safeReceiptUrl.startsWith('https://');
+
+        return (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#1E122B]/70 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="receipt-modal-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setPreviewReceiptOrder(null);
+              }
+            }}
+          >
+            <div className="w-full max-w-2xl bg-white border border-[#E8DFF0] rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+              <div className="px-5 py-4 border-b border-[#E8DFF0] flex items-center justify-between gap-3">
+                <div>
+                  <h2
+                    id="receipt-modal-title"
+                    className="font-display text-lg font-semibold text-[#1E122B] tabular-nums"
+                  >
+                    Payment Receipt · {previewReceiptOrder.orderNumber}
+                  </h2>
+                  <p className="text-xs text-[#57486B] tabular-nums">
+                    {previewReceiptOrder.customerName} ·{' '}
+                    {formatNaira(previewReceiptOrder.totalNgn)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewReceiptOrder(null)}
+                  className="w-9 h-9 rounded-lg border border-[#E8DFF0] hover:bg-[#FAF8FB] inline-flex items-center justify-center cursor-pointer"
+                  aria-label="Close receipt preview"
                 >
-                  Payment Receipt · {previewReceiptOrder.orderNumber}
-                </h2>
-                <p className="text-xs text-[#57486B]">
-                  {previewReceiptOrder.customerName} ·{' '}
-                  {formatNaira(previewReceiptOrder.totalNgn)}
-                </p>
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewReceiptOrder(null)}
-                className="w-9 h-9 rounded-lg border border-[#E8DFF0] inline-flex items-center justify-center cursor-pointer"
-                aria-label="Close receipt preview"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="flex-1 overflow-auto p-4 bg-[#FAF8FB] flex items-center justify-center min-h-[280px]">
-              {previewReceiptOrder.receiptDataUrl.startsWith('data:image/') ? (
-                <img
-                  src={previewReceiptOrder.receiptDataUrl}
-                  alt={`Payment receipt for ${previewReceiptOrder.orderNumber}`}
-                  className="max-w-full max-h-[65vh] object-contain rounded-lg border border-[#E8DFF0] bg-white"
-                />
-              ) : (
-                <iframe
-                  src={previewReceiptOrder.receiptDataUrl}
-                  title={`Payment receipt PDF for ${previewReceiptOrder.orderNumber}`}
-                  className="w-full h-[60vh] rounded-lg border border-[#E8DFF0] bg-white"
-                />
-              )}
-            </div>
-
-            <div className="px-5 py-3.5 border-t border-[#E8DFF0] bg-white flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                {renderAdminOrderNextButtons(previewReceiptOrder, () =>
-                  setPreviewReceiptOrder(null)
+              <div className="flex-1 overflow-auto p-4 bg-[#FAF8FB] flex items-center justify-center min-h-[280px]">
+                {!safeReceiptUrl ? (
+                  <p className="text-sm text-[#6B5B7E]">No receipt uploaded</p>
+                ) : isImage ? (
+                  isHttps ? (
+                    <a
+                      href={safeReceiptUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open full image in a new tab"
+                      className="block"
+                    >
+                      <img
+                        src={safeReceiptUrl}
+                        alt={`Payment receipt for ${previewReceiptOrder.orderNumber}`}
+                        className="max-w-full max-h-[65vh] object-contain rounded-lg border border-[#E8DFF0] bg-white"
+                      />
+                    </a>
+                  ) : (
+                    <img
+                      src={safeReceiptUrl}
+                      alt={`Payment receipt for ${previewReceiptOrder.orderNumber}`}
+                      className="max-w-full max-h-[65vh] object-contain rounded-lg border border-[#E8DFF0] bg-white"
+                    />
+                  )
+                ) : canEmbedPdf ? (
+                  <iframe
+                    src={safeReceiptUrl}
+                    title={`Payment receipt PDF for ${previewReceiptOrder.orderNumber}`}
+                    className="w-full h-[60vh] rounded-lg border border-[#E8DFF0] bg-white"
+                  />
+                ) : (
+                  <div className="text-center space-y-3 p-6">
+                    <FileText className="w-10 h-10 text-[#5B21B6] mx-auto" />
+                    <p className="text-sm font-medium text-[#1E122B]">
+                      {receiptFileName}
+                    </p>
+                    {isHttps && (
+                      <a
+                        href={safeReceiptUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-9 px-4 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] inline-flex items-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open Receipt in New Tab</span>
+                      </a>
+                    )}
+                  </div>
                 )}
               </div>
 
-              <a
-                href={previewReceiptOrder.receiptDataUrl}
-                download={
-                  previewReceiptOrder.receiptFileName ||
-                  `${previewReceiptOrder.orderNumber}-receipt`
-                }
-                className="h-9 px-4 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] inline-flex items-center gap-1.5"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download Receipt</span>
-              </a>
+              <div className="px-5 py-3.5 border-t border-[#E8DFF0] bg-white flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {renderAdminOrderNextButtons(previewReceiptOrder, () =>
+                    setPreviewReceiptOrder(null)
+                  )}
+                </div>
+
+                {safeReceiptUrl && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isHttps && (
+                      <a
+                        href={safeReceiptUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-9 px-3.5 rounded-lg border border-[#D4C3E8] text-[#1E122B] text-xs font-semibold hover:bg-[#FAF8FB] inline-flex items-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open in New Tab</span>
+                      </a>
+                    )}
+                    <a
+                      href={safeReceiptUrl}
+                      download={receiptFileName}
+                      target={isHttps ? '_blank' : undefined}
+                      rel={isHttps ? 'noopener noreferrer' : undefined}
+                      className="h-9 px-4 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Receipt</span>
+                    </a>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
       {/* ================= LIVE NEW ORDER POPUP ALERT ================= */}
       {liveAlertOrder && (
         <div

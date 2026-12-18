@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { formatNaira } from '../data/initialProducts';
 import { submitCustomerOrder, type StoreUser } from '../lib/storeService';
+import { prepareReceiptFile, type PreparedReceipt } from '../lib/receiptUtils';
 import { broadcastNewOrderEvent } from '../lib/adminOrderAlerts';
 import {
   DEFAULT_STORE_SETTINGS,
@@ -43,72 +44,6 @@ interface CartDrawerProps {
 }
 
 type DrawerStep = 'cart' | 'checkout' | 'confirmed';
-
-async function compressReceiptFile(file: File): Promise<{
-  dataUrl: string;
-  fileName: string;
-}> {
-  if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-    if (file.size > 480 * 1024) {
-      throw new Error(
-        'PDF receipt must be under 480 KB. Please upload a screenshot photo or smaller PDF.'
-      );
-    }
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result ?? ''));
-      reader.onerror = () => reject(new Error('Failed to read PDF file.'));
-      reader.readAsDataURL(file);
-    });
-    return { dataUrl, fileName: file.name };
-  }
-
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Please upload an image (JPG/PNG) or PDF receipt.');
-  }
-
-  const rawDataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Failed to read receipt image.'));
-    reader.readAsDataURL(file);
-  });
-
-  const compressedUrl = await new Promise<string>((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const maxDim = 960;
-      let { width, height } = img;
-      if (width > maxDim || height > maxDim) {
-        if (width >= height) {
-          height = Math.round((height * maxDim) / width);
-          width = maxDim;
-        } else {
-          width = Math.round((width * maxDim) / height);
-          height = maxDim;
-        }
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve(rawDataUrl);
-        return;
-      }
-      ctx.drawImage(img, 0, 0, width, height);
-      resolve(canvas.toDataURL('image/jpeg', 0.72));
-    };
-    img.onerror = () => resolve(rawDataUrl);
-    img.src = rawDataUrl;
-  });
-
-  if (compressedUrl.length > 740000) {
-    throw new Error('Receipt image is still too large. Please try a smaller screenshot.');
-  }
-
-  return { dataUrl: compressedUrl, fileName: file.name };
-}
 
 export function CartDrawer({
   isOpen,
@@ -145,17 +80,30 @@ export function CartDrawer({
   const [cityName, setCityName] = useState(deliveryLocations[0].defaultState);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryNote, setDeliveryNote] = useState('');
-  const [receiptDataUrl, setReceiptDataUrl] = useState('');
-  const [receiptFileName, setReceiptFileName] = useState('');
+  const [preparedReceipt, setPreparedReceipt] = useState<PreparedReceipt | null>(
+    null
+  );
   const [receiptProcessing, setReceiptProcessing] = useState(false);
   const [hasConfirmedTransfer, setHasConfirmedTransfer] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [submitStage, setSubmitStage] = useState<
+    'idle' | 'uploading_receipt' | 'creating_order'
+  >('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
   const [copiedAcct, setCopiedAcct] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const urlToRevoke = preparedReceipt?.previewUrl;
+    return () => {
+      if (urlToRevoke) {
+        URL.revokeObjectURL(urlToRevoke);
+      }
+    };
+  }, [preparedReceipt?.previewUrl]);
 
   useEffect(() => {
     if (resolvedProfileName) {
@@ -212,12 +160,11 @@ export function CartDrawer({
     setErrorMessage(null);
     setReceiptProcessing(true);
     try {
-      const processed = await compressReceiptFile(file);
-      setReceiptDataUrl(processed.dataUrl);
-      setReceiptFileName(processed.fileName);
+      const processed = await prepareReceiptFile(file);
+      setPreparedReceipt(processed);
     } catch (err) {
-      setReceiptDataUrl('');
-      setReceiptFileName('');
+      setPreparedReceipt(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to read uploaded receipt.'
       );
@@ -266,7 +213,7 @@ export function CartDrawer({
       setErrorMessage('Your cart is empty.');
       return;
     }
-    if (!receiptDataUrl || !receiptFileName) {
+    if (!preparedReceipt) {
       setErrorMessage('Please upload your payment receipt image or PDF before placing your order.');
       return;
     }
@@ -276,6 +223,7 @@ export function CartDrawer({
     }
 
     setSubmitting(true);
+    setSubmitStage('uploading_receipt');
     try {
       const order = await submitCustomerOrder({
         customerName: customerName.trim() || resolvedProfileName,
@@ -295,9 +243,14 @@ export function CartDrawer({
         })),
         subtotalNgn,
         deliveryFeeNgn,
-        receiptDataUrl,
-        receiptFileName,
+        receiptFile: {
+          blob: preparedReceipt.blob,
+          contentType: preparedReceipt.contentType,
+          ext: preparedReceipt.ext,
+        },
+        receiptFileName: preparedReceipt.fileName,
         hasConfirmedTransfer,
+        onProgress: setSubmitStage,
       });
       setConfirmedOrder(order);
       setStep('confirmed');
@@ -308,8 +261,8 @@ export function CartDrawer({
       setCustomerPhone(resolvedProfilePhone);
       setDeliveryAddress('');
       setDeliveryNote('');
-      setReceiptDataUrl('');
-      setReceiptFileName('');
+      setPreparedReceipt(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       setHasConfirmedTransfer(false);
     } catch (err) {
       const msg =
@@ -323,6 +276,7 @@ export function CartDrawer({
       setErrorMessage(msg);
     } finally {
       setSubmitting(false);
+      setSubmitStage('idle');
     }
   };
 
@@ -759,26 +713,26 @@ export function CartDrawer({
                     className="hidden"
                   />
 
-                  {!receiptDataUrl ? (
+                  {!preparedReceipt ? (
                     <button
                       type="button"
-                      disabled={receiptProcessing}
+                      disabled={receiptProcessing || submitting}
                       onClick={() => fileInputRef.current?.click()}
-                      className="w-full py-3 px-4 rounded-lg border-2 border-dashed border-[#C9972C] bg-white hover:bg-[#FEF9E7] text-xs sm:text-sm font-semibold text-[#5B21B6] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      className="w-full py-3 px-4 rounded-lg border-2 border-dashed border-[#C9972C] bg-white hover:bg-[#FEF9E7] text-xs sm:text-sm font-semibold text-[#5B21B6] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
                     >
                       <Upload className="w-4 h-4" />
                       <span>
                         {receiptProcessing
-                          ? 'Processing receipt...'
+                          ? 'Preparing receipt...'
                           : 'Choose Receipt Photo / PDF'}
                       </span>
                     </button>
                   ) : (
                     <div className="p-2.5 rounded-lg bg-white border border-[#E2D6EE] flex items-center gap-3">
-                      {receiptDataUrl.startsWith('data:image/') ? (
+                      {preparedReceipt.isImage && preparedReceipt.previewUrl ? (
                         <img
-                          src={receiptDataUrl}
-                          alt="Uploaded payment receipt preview"
+                          src={preparedReceipt.previewUrl}
+                          alt="Selected payment receipt preview"
                           className="w-12 h-12 rounded object-cover border border-[#E8DFF0] shrink-0"
                         />
                       ) : (
@@ -788,25 +742,34 @@ export function CartDrawer({
                       )}
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-semibold text-[#1E122B] truncate">
-                          {receiptFileName}
+                          {preparedReceipt.fileName}
                         </p>
                         <p className="text-[11px] text-[#15803D] font-medium">
-                          Receipt ready for upload
+                          Receipt ready to upload (max 5 MB)
                         </p>
                       </div>
                       <button
                         type="button"
+                        disabled={submitting}
                         onClick={() => {
-                          setReceiptDataUrl('');
-                          setReceiptFileName('');
+                          setPreparedReceipt(null);
+                          setErrorMessage(null);
                           if (fileInputRef.current) fileInputRef.current.value = '';
                         }}
-                        className="p-1.5 rounded text-[#842029] hover:bg-[#FDF2F4] cursor-pointer"
+                        className="p-1.5 rounded text-[#842029] hover:bg-[#FDF2F4] cursor-pointer disabled:opacity-50"
                         aria-label="Remove uploaded receipt"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
+                  )}
+                  {errorMessage && /receipt|pdf|image|format|upload/i.test(errorMessage) && (
+                    <p
+                      role="alert"
+                      className="text-xs font-semibold text-[#842029] pt-0.5"
+                    >
+                      {errorMessage}
+                    </p>
                   )}
                 </div>
 
@@ -876,7 +839,7 @@ export function CartDrawer({
               </div>
             </div>
 
-            {step === 'cart' && errorMessage && (
+            {errorMessage && (
               <div
                 role="alert"
                 className="p-3 rounded-lg bg-[#FDF2F4] border border-[#F5C2C7] text-xs font-semibold text-[#842029]"
@@ -901,7 +864,9 @@ export function CartDrawer({
                 className="w-full h-11 px-5 bg-[#5B21B6] text-white text-sm font-semibold rounded-lg hover:bg-[#4C1D95] disabled:opacity-60 transition-colors cursor-pointer"
               >
                 {submitting
-                  ? 'Placing Order...'
+                  ? submitStage === 'uploading_receipt'
+                    ? 'Uploading receipt...'
+                    : 'Placing Order...'
                   : `Place Order (${formatNaira(totalNgn)})`}
               </button>
             )}
