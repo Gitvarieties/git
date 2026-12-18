@@ -113,6 +113,7 @@ import {
   ADMIN_EMAIL,
   BEAUTY_SUBCATEGORIES,
   FASHION_SUBCATEGORIES,
+  deriveOrderCodeFromId,
   isBeautyCategoryName,
   isFashionCategoryName,
   normalizeOrderPipelineStage,
@@ -437,9 +438,27 @@ export function AdminDashboard({
   const [selectedOrderDetail, setSelectedOrderDetail] = useState<Order | null>(
     null
   );
+  const [packedItemIndices, setPackedItemIndices] = useState<
+    Record<number, boolean>
+  >({});
   const [previewReceiptOrder, setPreviewReceiptOrder] = useState<Order | null>(
     null
   );
+
+  useEffect(() => {
+    setPackedItemIndices({});
+  }, [selectedOrderDetail?.id]);
+
+  useEffect(() => {
+    if (!selectedOrderDetail || previewReceiptOrder) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSelectedOrderDetail(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedOrderDetail, previewReceiptOrder]);
 
   // Customers state
   const [cloudCustomers, setCloudCustomers] = useState<UserProfile[]>([]);
@@ -1026,18 +1045,6 @@ export function AdminDashboard({
     const compactQ = rawQ.replace(/[^a-z0-9]/g, '');
 
     return orders.filter((o) => {
-      if (!rawQ) {
-        const isNew = isOrderNewForAdmin(o, seenOrderIds);
-        if (orderReadFilter === 'new' && !isNew) return false;
-        if (orderReadFilter === 'seen' && isNew) return false;
-
-        const pipelineStatus = normalizePipelineStatus(o.status);
-        if (orderStatusFilter !== 'All' && pipelineStatus !== orderStatusFilter) {
-          return false;
-        }
-        return true;
-      }
-
       const isNew = isOrderNewForAdmin(o, seenOrderIds);
       if (orderReadFilter === 'new' && !isNew) return false;
       if (orderReadFilter === 'seen' && isNew) return false;
@@ -1047,32 +1054,31 @@ export function AdminDashboard({
         return false;
       }
 
+      if (!rawQ) {
+        return true;
+      }
+
       const idLower = String(o.id ?? '').toLowerCase();
       const orderNumLower = String(o.orderNumber ?? '').toLowerCase();
-      const phoneLower = String(o.customerPhone ?? '').toLowerCase();
-      const itemsText = o.items
-        .map((it) => String(it.name ?? ''))
-        .join(' ')
-        .toLowerCase();
+      const derivedCodeLower = deriveOrderCodeFromId(
+        String(o.id ?? '')
+      ).toLowerCase();
+      const customerNameLower = String(o.customerName ?? '').toLowerCase();
 
       if (
-        idLower.includes(rawQ) ||
         orderNumLower.includes(rawQ) ||
-        o.customerName.toLowerCase().includes(rawQ) ||
-        phoneLower.includes(rawQ) ||
-        (o.customerEmail ?? '').toLowerCase().includes(rawQ) ||
-        o.deliveryAddress.toLowerCase().includes(rawQ) ||
-        o.state.toLowerCase().includes(rawQ) ||
-        itemsText.includes(rawQ)
+        derivedCodeLower.includes(rawQ) ||
+        idLower.includes(rawQ) ||
+        customerNameLower.includes(rawQ)
       ) {
         return true;
       }
 
       if (compactQ) {
         return (
-          idLower.replace(/[^a-z0-9]/g, '').includes(compactQ) ||
           orderNumLower.replace(/[^a-z0-9]/g, '').includes(compactQ) ||
-          phoneLower.replace(/[^a-z0-9]/g, '').includes(compactQ)
+          derivedCodeLower.replace(/[^a-z0-9]/g, '').includes(compactQ) ||
+          idLower.replace(/[^a-z0-9]/g, '').includes(compactQ)
         );
       }
 
@@ -3233,13 +3239,23 @@ export function AdminDashboard({
                   <div className="relative flex-1 max-w-md">
                     <Search className="w-4 h-4 text-[#6B5B7E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
-                      type="search"
+                      type="text"
                       value={orderSearch}
                       onChange={(e) => setOrderSearch(e.target.value)}
-                      placeholder="Search by Order ID (e.g. HOO-xxx, GV-1024), name, or phone..."
-                      aria-label="Search orders by customer name or order ID"
-                      className="w-full h-10 pl-9 pr-3 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
+                      placeholder="Search order code e.g. GV-24C5E1"
+                      aria-label="Search order code or customer name"
+                      className="w-full h-10 pl-9 pr-9 text-sm bg-[#FAF8FB] border border-[#E2D6EE] rounded-lg focus:outline-none focus:border-[#5B21B6]"
                     />
+                    {orderSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setOrderSearch('')}
+                        aria-label="Clear order search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded inline-flex items-center justify-center text-[#6B5B7E] hover:text-[#1E122B] hover:bg-[#EDE6F5] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[#57486B]">
@@ -3395,14 +3411,31 @@ export function AdminDashboard({
                             order,
                             seenOrderIds
                           );
+                          const totalUnits = order.items.reduce(
+                            (sum, it) => sum + (Number(it.quantity) || 1),
+                            0
+                          );
+                          const firstItemName = order.items[0]?.name ?? '';
                           return (
                             <tr
                               key={order.id}
-                              className={
+                              onClick={() => handleViewOrderDetails(order)}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.target === e.currentTarget &&
+                                  (e.key === 'Enter' || e.key === ' ')
+                                ) {
+                                  e.preventDefault();
+                                  handleViewOrderDetails(order);
+                                }
+                              }}
+                              tabIndex={0}
+                              title="Click to view full products inside this order"
+                              className={`cursor-pointer transition-colors focus:outline-none focus-visible:bg-[#F4EFF8] ${
                                 isOrderNew
-                                  ? 'bg-[#FEF2F2]/70 hover:bg-[#FEE2E2]/50'
-                                  : 'hover:bg-[#FAF8FB]/70'
-                              }
+                                  ? 'bg-[#FEF2F2]/70 hover:bg-[#FEE2E2]/60'
+                                  : 'hover:bg-[#FAF8FB]'
+                              }`}
                             >
                               <td className="py-3.5 px-4 whitespace-nowrap">
                                 <div className="flex items-center gap-2">
@@ -3428,13 +3461,23 @@ export function AdminDashboard({
                                   </div>
                                 )}
                               </td>
-                              <td className="py-3.5 px-4">
-                                <p className="font-semibold text-[#1E122B]">
+                              <td className="py-3.5 px-4 max-w-[230px]">
+                                <p className="font-semibold text-[#1E122B] truncate">
                                   {order.customerName}
                                 </p>
                                 <p className="text-xs text-[#57486B] tabular-nums">
                                   {order.customerPhone}
                                 </p>
+                                {order.items.length > 0 && (
+                                  <p className="text-[11px] text-[#6B5B7E] truncate mt-0.5 tabular-nums">
+                                    {totalUnits}{' '}
+                                    {totalUnits === 1 ? 'item' : 'items'}
+                                    {firstItemName ? ` · ${firstItemName}` : ''}
+                                    {order.items.length > 1
+                                      ? ` +${order.items.length - 1} more`
+                                      : ''}
+                                  </p>
+                                )}
                               </td>
                               <td className="py-3.5 px-4 text-xs text-[#4A3B5C] max-w-[200px]">
                                 <p className="font-medium text-[#1E122B]">
@@ -3456,10 +3499,18 @@ export function AdminDashboard({
                                   >
                                     {currentStage}
                                   </span>
-                                  {renderAdminOrderNextButtons(order)}
+                                  <div
+                                    className="inline-flex flex-wrap items-center gap-1.5"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {renderAdminOrderNextButtons(order)}
+                                  </div>
                                 </div>
                               </td>
-                              <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <td
+                                className="py-3.5 px-4 text-right whitespace-nowrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -4897,201 +4948,355 @@ export function AdminDashboard({
       </div>
 
       {/* ================= ORDER DETAILS MODAL ================= */}
-      {selectedOrderDetail && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1E122B]/65 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="order-detail-modal-title"
-        >
-          <div className="w-full max-w-2xl bg-white border border-[#E8DFF0] rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="px-6 py-4 border-b border-[#E8DFF0] flex items-center justify-between gap-3">
-              <div>
-                <h2
-                  id="order-detail-modal-title"
-                  className="font-display text-xl font-semibold text-[#1E122B]"
-                >
-                  Order {selectedOrderDetail.orderNumber}
-                </h2>
-                <p className="text-xs text-[#57486B] mt-0.5">
-                  {selectedOrderDetail.createdAt
-                    ? selectedOrderDetail.createdAt.toLocaleString('en-NG')
-                    : 'Recent order'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedOrderDetail(null)}
-                className="w-9 h-9 rounded-lg border border-[#E8DFF0] inline-flex items-center justify-center cursor-pointer"
-                aria-label="Close order details"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {selectedOrderDetail && (() => {
+        const derivedEmailCode = deriveOrderCodeFromId(
+          String(selectedOrderDetail.id ?? '')
+        );
+        const showAlternateCode =
+          Boolean(derivedEmailCode) &&
+          derivedEmailCode.toUpperCase() !==
+            String(selectedOrderDetail.orderNumber ?? '').trim().toUpperCase();
+        const totalUnits = selectedOrderDetail.items.reduce(
+          (sum, it) => sum + (Number(it.quantity) || 1),
+          0
+        );
+        const totalLines = selectedOrderDetail.items.length;
+        const packedCount = selectedOrderDetail.items.filter((_, idx) =>
+          Boolean(packedItemIndices[idx])
+        ).length;
+        const allPacked = totalLines > 0 && packedCount === totalLines;
 
-            <div className="p-6 overflow-y-auto space-y-5 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#FAF8FB] border border-[#E8DFF0]">
+        const togglePackedItem = (idx: number) => {
+          setPackedItemIndices((prev) => ({
+            ...prev,
+            [idx]: !prev[idx],
+          }));
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1E122B]/65 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="order-detail-modal-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setSelectedOrderDetail(null);
+              }
+            }}
+          >
+            <div className="w-full max-w-3xl bg-white border border-[#E8DFF0] rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+              <div className="px-6 py-4 border-b border-[#E8DFF0] flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold text-[#6B5B7E]">
-                    Order Status
-                  </p>
-                  <p className="text-sm font-semibold text-[#1E122B] mt-0.5">
-                    {selectedOrderDetail.customerName} ·{' '}
-                    <span className="tabular-nums">
-                      {selectedOrderDetail.customerPhone}
-                    </span>
+                  <h2
+                    id="order-detail-modal-title"
+                    className="font-display text-xl font-semibold text-[#1E122B] tabular-nums"
+                  >
+                    Order {selectedOrderDetail.orderNumber}
+                  </h2>
+                  <p className="text-xs text-[#57486B] mt-0.5 tabular-nums">
+                    {selectedOrderDetail.createdAt
+                      ? selectedOrderDetail.createdAt.toLocaleString('en-NG')
+                      : 'Recent order'}
+                    {showAlternateCode ? ` · Email code: ${derivedEmailCode}` : ''}
                   </p>
                 </div>
-
-                <span
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-full ${getOrderStatusBadgeClasses(
-                    normalizePipelineStatus(selectedOrderDetail.status)
-                  )}`}
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrderDetail(null)}
+                  className="w-9 h-9 rounded-lg border border-[#E8DFF0] hover:bg-[#FAF8FB] inline-flex items-center justify-center cursor-pointer"
+                  aria-label="Close order details"
                 >
-                  {normalizePipelineStatus(selectedOrderDetail.status)}
-                </span>
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 rounded-xl border border-[#E8DFF0] space-y-1.5">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#9A6E15]">
-                    Delivery Address
-                  </p>
-                  <p className="font-semibold text-[#1E122B]">
-                    {selectedOrderDetail.state}
-                  </p>
-                  <p className="text-xs font-medium text-[#5B21B6]">
-                    {selectedOrderDetail.deliveryLocation}
-                  </p>
-                  <p className="text-[#57486B]">
-                    {selectedOrderDetail.deliveryAddress}
-                  </p>
-                  {selectedOrderDetail.deliveryNote && (
-                    <p className="text-xs text-[#7C560A] pt-1">
-                      Note: {selectedOrderDetail.deliveryNote}
+              <div className="p-6 overflow-y-auto space-y-5 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-[#FAF8FB] border border-[#E8DFF0]">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#6B5B7E]">
+                      Customer &amp; Status
                     </p>
-                  )}
+                    <p className="text-sm font-semibold text-[#1E122B] mt-0.5">
+                      {selectedOrderDetail.customerName} ·{' '}
+                      <span className="tabular-nums">
+                        {selectedOrderDetail.customerPhone}
+                      </span>
+                    </p>
+                    {selectedOrderDetail.customerEmail && (
+                      <p className="text-xs text-[#57486B] mt-0.5 truncate">
+                        {selectedOrderDetail.customerEmail}
+                      </p>
+                    )}
+                  </div>
+
+                  <span
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-full ${getOrderStatusBadgeClasses(
+                      normalizePipelineStatus(selectedOrderDetail.status)
+                    )}`}
+                  >
+                    {normalizePipelineStatus(selectedOrderDetail.status)}
+                  </span>
                 </div>
 
-                <div className="p-4 rounded-xl border border-[#E8DFF0] space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#9A6E15]">
-                    Payment Receipt
-                  </p>
-                  {selectedOrderDetail.receiptDataUrl ? (
-                    <div className="space-y-2">
-                      <p className="text-xs text-[#1E122B] truncate">
-                        {selectedOrderDetail.receiptFileName ||
-                          `${selectedOrderDetail.orderNumber}-receipt`}
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPreviewReceiptOrder(selectedOrderDetail)
-                          }
-                          className="h-9 px-3 rounded-lg border border-[#5B21B6] text-[#5B21B6] text-xs font-semibold hover:bg-[#F4EFF8] inline-flex items-center gap-1.5 cursor-pointer"
+                {/* Primary Packing List — shown first so admin packs exact items */}
+                <div className="border border-[#D4C3E8] rounded-xl overflow-hidden bg-white">
+                  <div className="px-4 py-3 bg-[#F6F1FB] border-b border-[#E2D6EE] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Package className="w-4 h-4 text-[#5B21B6] shrink-0" />
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#1E122B]">
+                        Products to Pack
+                      </h3>
+                      <span className="text-xs font-semibold text-[#5B21B6] tabular-nums">
+                        ({totalUnits} {totalUnits === 1 ? 'unit' : 'units'} ·{' '}
+                        {totalLines} {totalLines === 1 ? 'product' : 'products'})
+                      </span>
+                    </div>
+                    {totalLines > 0 && (
+                      <div className="flex items-center gap-2.5 text-xs">
+                        <span
+                          className={`font-semibold tabular-nums ${
+                            allPacked ? 'text-[#0F766E]' : 'text-[#57486B]'
+                          }`}
                         >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>View Receipt</span>
-                        </button>
-                        <a
-                          href={selectedOrderDetail.receiptDataUrl}
-                          download={
-                            selectedOrderDetail.receiptFileName ||
-                            `${selectedOrderDetail.orderNumber}-receipt`
-                          }
-                          className="h-9 px-3 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] inline-flex items-center gap-1.5"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Download</span>
-                        </a>
+                          {allPacked
+                            ? 'All items checked'
+                            : `${packedCount} / ${totalLines} checked`}
+                        </span>
+                        {packedCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPackedItemIndices({})}
+                            className="text-[#5B21B6] hover:underline font-medium cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        )}
                       </div>
+                    )}
+                  </div>
+
+                  {totalLines === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-[#6B5B7E]">
+                      No line items were recorded on this order.
                     </div>
                   ) : (
-                    <p className="text-xs text-[#6B5B7E]">
-                      No receipt uploaded.
-                    </p>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-[#FAF8FB] border-b border-[#E8DFF0] text-xs font-semibold text-[#6B5B7E]">
+                            <th className="py-2.5 pl-4 pr-2 w-10">
+                              <span className="sr-only">Packed</span>
+                            </th>
+                            <th className="py-2.5 px-2 w-8 text-center">#</th>
+                            <th className="py-2.5 px-3">Product &amp; Variant</th>
+                            <th className="py-2.5 px-3 text-center">Qty</th>
+                            <th className="py-2.5 px-3 text-right hidden sm:table-cell">
+                              Unit Price
+                            </th>
+                            <th className="py-2.5 pl-3 pr-4 text-right">
+                              Line Total
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E8DFF0]">
+                          {selectedOrderDetail.items.map((item, idx) => {
+                            const qty = Number(item.quantity) || 1;
+                            const unitPrice = item.price ?? item.priceNgn ?? 0;
+                            const isPacked = Boolean(packedItemIndices[idx]);
+                            const variantParts = [
+                              item.size ? { label: 'Size', value: item.size } : null,
+                              item.color
+                                ? { label: 'Color', value: item.color }
+                                : null,
+                              item.variant
+                                ? { label: 'Variant', value: item.variant }
+                                : null,
+                            ].filter(Boolean) as Array<{
+                              label: string;
+                              value: string;
+                            }>;
+
+                            return (
+                              <tr
+                                key={`${selectedOrderDetail.id}-item-${idx}`}
+                                onClick={() => togglePackedItem(idx)}
+                                className={`cursor-pointer transition-colors ${
+                                  isPacked
+                                    ? 'bg-[#ECFDF5]/65'
+                                    : 'hover:bg-[#FAF8FB]'
+                                }`}
+                              >
+                                <td
+                                  className="py-3 pl-4 pr-2 align-top"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isPacked}
+                                    onChange={() => togglePackedItem(idx)}
+                                    aria-label={`Mark ${item.name} as packed`}
+                                    className="mt-0.5 w-4 h-4 rounded border-[#C5B1DF] accent-[#5B21B6] cursor-pointer"
+                                  />
+                                </td>
+                                <td className="py-3 px-2 align-top text-center text-xs font-semibold text-[#6B5B7E] tabular-nums">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-3 px-3 align-top">
+                                  <div
+                                    className={`font-semibold leading-snug ${
+                                      isPacked
+                                        ? 'text-[#57486B] line-through'
+                                        : 'text-[#1E122B]'
+                                    }`}
+                                  >
+                                    {item.name}
+                                  </div>
+                                  {variantParts.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                                      {variantParts.map((part) => (
+                                        <span
+                                          key={`${part.label}-${part.value}`}
+                                          className="inline-block text-xs font-semibold text-[#4C1D95] bg-[#F4EFF8] border border-[#DDD0EC] rounded px-2 py-0.5"
+                                        >
+                                          {part.label}: {part.value}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                  <div className="sm:hidden text-[11px] text-[#6B5B7E] tabular-nums mt-1">
+                                    {formatNaira(unitPrice)} each
+                                  </div>
+                                </td>
+                                <td className="py-3 px-3 align-top text-center whitespace-nowrap">
+                                  <span
+                                    className={`inline-block tabular-nums font-bold ${
+                                      qty > 1
+                                        ? 'text-sm text-[#92400E] bg-[#FEF3C7] border border-[#F59E0B]/40 rounded px-2 py-0.5'
+                                        : 'text-sm text-[#1E122B]'
+                                    }`}
+                                  >
+                                    &times;{qty}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-3 align-top text-right tabular-nums text-[#57486B] whitespace-nowrap hidden sm:table-cell">
+                                  {formatNaira(unitPrice)}
+                                </td>
+                                <td className="py-3 pl-3 pr-4 align-top text-right tabular-nums font-semibold text-[#1E122B] whitespace-nowrap">
+                                  {formatNaira(unitPrice * qty)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
+
+                  <div className="px-4 py-3 bg-[#FAF8FB] border-t border-[#E8DFF0] space-y-1 text-xs sm:text-sm">
+                    <div className="flex justify-between text-[#57486B]">
+                      <span>Subtotal</span>
+                      <span className="tabular-nums">
+                        {formatNaira(selectedOrderDetail.subtotalNgn)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[#57486B]">
+                      <span>Delivery Fee</span>
+                      <span className="tabular-nums">
+                        {selectedOrderDetail.deliveryFeeNgn === 0
+                          ? 'FREE'
+                          : formatNaira(selectedOrderDetail.deliveryFeeNgn)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between font-bold text-[#1E122B] pt-1.5 border-t border-[#E8DFF0]">
+                      <span>Total Paid</span>
+                      <span className="tabular-nums text-[#5B21B6]">
+                        {formatNaira(selectedOrderDetail.totalNgn)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl border border-[#E8DFF0] space-y-1.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#9A6E15]">
+                      Delivery Address
+                    </p>
+                    <p className="font-semibold text-[#1E122B]">
+                      {selectedOrderDetail.state}
+                    </p>
+                    <p className="text-xs font-medium text-[#5B21B6]">
+                      {selectedOrderDetail.deliveryLocation}
+                    </p>
+                    <p className="text-[#57486B]">
+                      {selectedOrderDetail.deliveryAddress}
+                    </p>
+                    {selectedOrderDetail.deliveryNote && (
+                      <p className="text-xs text-[#7C560A] pt-1">
+                        Note: {selectedOrderDetail.deliveryNote}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-[#E8DFF0] space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#9A6E15]">
+                      Payment Receipt
+                    </p>
+                    {selectedOrderDetail.receiptDataUrl ? (
+                      <div className="space-y-2">
+                        <p className="text-xs text-[#1E122B] truncate">
+                          {selectedOrderDetail.receiptFileName ||
+                            `${selectedOrderDetail.orderNumber}-receipt`}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewReceiptOrder(selectedOrderDetail)
+                            }
+                            className="h-9 px-3 rounded-lg border border-[#5B21B6] text-[#5B21B6] text-xs font-semibold hover:bg-[#F4EFF8] inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View Receipt</span>
+                          </button>
+                          <a
+                            href={selectedOrderDetail.receiptDataUrl}
+                            download={
+                              selectedOrderDetail.receiptFileName ||
+                              `${selectedOrderDetail.orderNumber}-receipt`
+                            }
+                            className="h-9 px-3 rounded-lg bg-[#5B21B6] text-white text-xs font-semibold hover:bg-[#4C1D95] inline-flex items-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </a>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#6B5B7E]">
+                        No receipt uploaded.
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div className="border border-[#E8DFF0] rounded-xl overflow-hidden">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-[#FAF8FB] border-b border-[#E8DFF0] text-xs font-semibold text-[#6B5B7E]">
-                      <th className="py-2.5 px-4">Item</th>
-                      <th className="py-2.5 px-4 text-right">Qty</th>
-                      <th className="py-2.5 px-4 text-right">Line Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E8DFF0]">
-                    {selectedOrderDetail.items.map((item, idx) => (
-                      <tr key={`${selectedOrderDetail.id}-item-${idx}`}>
-                        <td className="py-2.5 px-4 font-medium text-[#1E122B]">
-                          <div>{item.name}</div>
-                          {(item.size || item.color) && (
-                            <div className="text-xs text-[#6B5B7E]">
-                              {[
-                                item.size ? `Size: ${item.size}` : '',
-                                item.color ? `Color: ${item.color}` : '',
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums text-[#57486B]">
-                          {item.quantity}
-                        </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-[#1E122B]">
-                          {formatNaira(
-                            (item.price ?? item.priceNgn ?? 0) * item.quantity
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div className="px-4 py-3 bg-[#FAF8FB] border-t border-[#E8DFF0] space-y-1 text-xs sm:text-sm">
-                  <div className="flex justify-between text-[#57486B]">
-                    <span>Subtotal</span>
-                    <span className="tabular-nums">
-                      {formatNaira(selectedOrderDetail.subtotalNgn)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-[#57486B]">
-                    <span>Delivery Fee</span>
-                    <span className="tabular-nums">
-                      {selectedOrderDetail.deliveryFeeNgn === 0
-                        ? 'FREE'
-                        : formatNaira(selectedOrderDetail.deliveryFeeNgn)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between font-bold text-[#1E122B] pt-1 border-t border-[#E8DFF0]">
-                    <span>Total Paid</span>
-                    <span className="tabular-nums text-[#5B21B6]">
-                      {formatNaira(selectedOrderDetail.totalNgn)}
-                    </span>
-                  </div>
+              <div className="px-6 py-4 border-t border-[#E8DFF0] bg-white flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {renderAdminOrderNextButtons(selectedOrderDetail)}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrderDetail(null)}
+                  className="h-9 px-4 border border-[#D4C3E8] text-xs font-semibold rounded-lg hover:bg-[#FAF8FB] cursor-pointer"
+                >
+                  Close
+                </button>
               </div>
-            </div>
-
-            <div className="px-6 py-4 border-t border-[#E8DFF0] bg-white flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {renderAdminOrderNextButtons(selectedOrderDetail)}
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedOrderDetail(null)}
-                className="h-9 px-4 border border-[#D4C3E8] text-xs font-semibold rounded-lg cursor-pointer"
-              >
-                Close
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ================= CUSTOMER DETAIL MODAL ================= */}
       {selectedCustomer && (

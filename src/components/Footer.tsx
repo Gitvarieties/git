@@ -115,6 +115,13 @@ export function Footer({
               </button>
               <button
                 type="button"
+                onClick={() => onNavigate('track')}
+                className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
+              >
+                Track Order
+              </button>
+              <button
+                type="button"
                 onClick={() => onNavigate('about')}
                 className="text-left text-[#D6CBE3] hover:text-white cursor-pointer"
               >

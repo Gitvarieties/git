@@ -119,6 +119,9 @@ export default defineConfig(() => {
           const fallback404 = path.join(distDir, '404.html');
           if (fs.existsSync(indexHtml)) {
             fs.copyFileSync(indexHtml, fallback404);
+            const trackDir = path.join(distDir, 'track-order');
+            fs.mkdirSync(trackDir, { recursive: true });
+            fs.copyFileSync(indexHtml, path.join(trackDir, 'index.html'));
           }
           await generateStaticProductOgPages(distDir);
         },

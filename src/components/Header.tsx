@@ -14,7 +14,8 @@ export type ActivePage =
   | 'privacy'
   | 'cookies'
   | 'terms'
-  | 'shipping';
+  | 'shipping'
+  | 'track';
 
 interface HeaderProps {
   activePage: ActivePage;
@@ -91,7 +92,7 @@ export function Header({
 
           <nav
             aria-label="Primary Navigation"
-            className="hidden lg:flex items-center gap-4 text-sm font-medium text-[#4A3B5C]"
+            className="hidden lg:flex items-center gap-3 xl:gap-4 text-[13px] xl:text-sm font-medium text-[#4A3B5C]"
           >
             <button
               type="button"
@@ -114,6 +115,17 @@ export function Header({
               }`}
             >
               Shop
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLinkClick('track')}
+              className={`whitespace-nowrap shrink-0 cursor-pointer hover:text-[#5B21B6] transition-colors ${
+                activePage === 'track'
+                  ? 'text-[#5B21B6] underline underline-offset-4'
+                  : ''
+              }`}
+            >
+              Track Order
             </button>
             <button
               type="button"
@@ -250,6 +262,17 @@ export function Header({
             }`}
           >
             Account
+          </button>
+          <button
+            type="button"
+            onClick={() => handleLinkClick('track')}
+            className={`col-span-3 py-2.5 px-3 rounded-md text-center whitespace-nowrap border border-[#E8DFF0] ${
+              activePage === 'track'
+                ? 'text-[#5B21B6] bg-[#F4EFF8] border-[#C4B5D6]'
+                : 'bg-[#FAF8FB] text-[#1E122B]'
+            }`}
+          >
+            Track Order
           </button>
         </nav>
       )}

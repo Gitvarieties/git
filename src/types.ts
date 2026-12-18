@@ -367,8 +367,26 @@ export interface OrderItem {
   quantity: number;
   size?: string | null;
   color?: string | null;
+  variant?: string | null;
   /** Backwards-compatible alias populated when reading legacy rows */
   priceNgn?: number;
+}
+
+export interface TrackedOrder {
+  orderNumber: string;
+  createdAt?: Date;
+  customerName: string;
+  status: OrderStatus | string;
+  totalNgn: number;
+  items: OrderItem[];
+}
+
+export function deriveOrderCodeFromId(orderId: string): string {
+  const clean = String(orderId ?? '').trim();
+  if (!clean) return 'GV-ORDER';
+  if (/^(HOO|GV)-/i.test(clean)) return clean.toUpperCase();
+  const alnum = clean.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase();
+  return `GV-${alnum || 'ORDER'}`;
 }
 
 export interface Order {

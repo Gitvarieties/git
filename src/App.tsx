@@ -25,6 +25,7 @@ import { ProductDetailModal } from './components/ProductDetailModal';
 import { ShareProductModal } from './components/ShareProductModal';
 import { SignInPage } from './components/SignInPage';
 import { SignUpPage } from './components/SignUpPage';
+import { TrackOrderPage } from './components/TrackOrderPage';
 import { WelcomeModal } from './components/WelcomeModal';
 import { type BlogPost } from './data/blogPosts';
 import { formatNaira, isFakeStarterProduct } from './data/initialProducts';
@@ -158,6 +159,9 @@ function parseRouteFromPathname(): ParsedRoute {
   if (lower === '/contact') {
     return { page: 'contact', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
+  if (lower === '/track-order') {
+    return { page: 'track', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
+  }
   if (lower === '/me') {
     return { page: 'me', blogSlug: null, categorySlug: null, productSlug: null, section: 'home' };
   }
@@ -223,6 +227,8 @@ function getPathForRoute(
       return '/signup';
     case 'contact':
       return '/contact';
+    case 'track':
+      return '/track-order';
     case 'me':
       return '/me';
     case 'about':
@@ -575,6 +581,8 @@ function StorefrontApp() {
       document.title = `About Us | ${brand}`;
     } else if (activePage === 'contact') {
       document.title = `Contact Us | ${brand}`;
+    } else if (activePage === 'track') {
+      document.title = `Track Your Order | ${brand}`;
     } else if (activePage === 'privacy') {
       document.title = `Privacy Policy | ${brand}`;
     } else if (activePage === 'cookies') {
@@ -1363,6 +1371,16 @@ function StorefrontApp() {
             onBackToShop={() => handleNavigate('home', 'catalog')}
             storeSettings={storeSettings}
             pageContent={pagesContent}
+          />
+        ) : activePage === 'track' ? (
+          <TrackOrderPage
+            onBackToShop={() => handleNavigate('home', 'catalog')}
+            storeSettings={storeSettings}
+            initialCode={
+              typeof window !== 'undefined'
+                ? new URLSearchParams(window.location.search).get('code') ?? ''
+                : ''
+            }
           />
         ) : activePage === 'me' ? (
           <MePage

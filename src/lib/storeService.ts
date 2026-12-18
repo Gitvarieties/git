@@ -8,6 +8,7 @@ import {
   buildWhatsAppUrlFromDisplay,
   DEFAULT_CATEGORY_SHOWCASE,
   DEFAULT_STORE_SETTINGS,
+  deriveOrderCodeFromId,
   type CategoryShowcaseItem,
   type DeliveryLocation,
   type DeliveryZoneOption,
@@ -19,6 +20,7 @@ import {
   type ProductReview,
   type SavedItem,
   type StoreSettings,
+  type TrackedOrder,
   type UserProfile,
 } from '../types';
 import {
@@ -1961,21 +1963,8 @@ function saveOrderMetaEntry(id: string, meta: StoredOrderMeta): void {
   }
 }
 
-function mapOrderRow(rawRow: Record<string, unknown>): Order {
-  const embedded =
-    rawRow.data && typeof rawRow.data === 'object'
-      ? (rawRow.data as Record<string, unknown>)
-      : {};
-  const data = { ...embedded, ...rawRow };
-
-  if ('orderNumber' in data || 'customerName' in data) {
-    detectedOrderColumnStyle = 'camel';
-  } else if ('order_number' in data || 'customer_name' in data) {
-    detectedOrderColumnStyle = 'snake';
-  }
-
+function parseOrderItemsJson(rawItems: unknown): OrderItem[] {
   let rawItemsList: unknown[] = [];
-  const rawItems = data.items;
   if (Array.isArray(rawItems)) {
     rawItemsList = rawItems;
   } else if (typeof rawItems === 'string') {
@@ -1987,7 +1976,7 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
     }
   }
 
-  const parsedItems: OrderItem[] = rawItemsList
+  return rawItemsList
     .filter(
       (it): it is Record<string, unknown> => Boolean(it) && typeof it === 'object'
     )
@@ -1996,6 +1985,7 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
         0,
         Math.round(Number(it.price ?? it.priceNgn ?? it.price_ngn ?? 0))
       );
+      const rawVariant = it.variant ?? it.option;
       return {
         name: String(it.name ?? 'Item').trim(),
         price: unitPrice,
@@ -2009,8 +1999,28 @@ function mapOrderRow(rawRow: Record<string, unknown>): Order {
           it.color != null && String(it.color).trim()
             ? String(it.color).trim()
             : null,
+        variant:
+          rawVariant != null && String(rawVariant).trim()
+            ? String(rawVariant).trim()
+            : null,
       };
     });
+}
+
+function mapOrderRow(rawRow: Record<string, unknown>): Order {
+  const embedded =
+    rawRow.data && typeof rawRow.data === 'object'
+      ? (rawRow.data as Record<string, unknown>)
+      : {};
+  const data = { ...embedded, ...rawRow };
+
+  if ('orderNumber' in data || 'customerName' in data) {
+    detectedOrderColumnStyle = 'camel';
+  } else if ('order_number' in data || 'customer_name' in data) {
+    detectedOrderColumnStyle = 'snake';
+  }
+
+  const parsedItems = parseOrderItemsJson(data.items);
 
   const orderId = String(data.id ?? generateSafeId('ord'));
   const orderMeta =
@@ -2479,6 +2489,152 @@ export async function fetchUserOrders(uid: string): Promise<Order[]> {
   return [...remoteOrders, ...localOwned.filter((o) => !seen.has(o.id))].sort(
     (a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
   );
+}
+
+export type TrackOrderLookupResult =
+  | { status: 'found'; order: TrackedOrder }
+  | { status: 'not_found' }
+  | { status: 'error'; message: string };
+
+function mapTrackedOrderRow(row: Record<string, unknown>): TrackedOrder {
+  const rawId = String(row.id ?? '').trim();
+  const explicitNumber = String(
+    row.order_number ?? row.orderNumber ?? row.order_ref ?? ''
+  ).trim();
+  const createdRaw = row.created_at ?? row.createdAt;
+  const createdAt =
+    createdRaw && !Number.isNaN(Date.parse(String(createdRaw)))
+      ? new Date(String(createdRaw))
+      : undefined;
+  const items = parseOrderItemsJson(row.items);
+  const rawTotal = Number(row.total ?? row.total_ngn ?? row.totalNgn ?? 0);
+  const itemsSum = items.reduce(
+    (sum, it) => sum + (it.price ?? it.priceNgn ?? 0) * it.quantity,
+    0
+  );
+
+  return {
+    orderNumber: explicitNumber || deriveOrderCodeFromId(rawId),
+    createdAt,
+    customerName:
+      String(row.customer_name ?? row.customerName ?? '').trim() || 'Customer',
+    status: String(row.status ?? '').trim() || 'Awaiting Verification',
+    totalNgn: Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : itemsSum,
+    items,
+  };
+}
+
+export async function trackOrderByNumber(
+  rawCode: string
+): Promise<TrackOrderLookupResult> {
+  const cleanCode = rawCode.trim().replace(/^#+/, '').trim().toUpperCase();
+  if (
+    cleanCode.length < 5 ||
+    cleanCode.length > 64 ||
+    !/^[A-Z0-9-]+$/.test(cleanCode)
+  ) {
+    return { status: 'not_found' };
+  }
+
+  // Primary path: read-only SECURITY DEFINER RPC (keeps orders table & customer PII protected)
+  const { data: rpcData, error: rpcError } = await supabase.rpc(
+    'track_order_by_number',
+    { p_code: cleanCode }
+  );
+
+  if (!rpcError) {
+    const firstRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+    if (firstRow && typeof firstRow === 'object') {
+      return {
+        status: 'found',
+        order: mapTrackedOrderRow(firstRow as Record<string, unknown>),
+      };
+    }
+    return { status: 'not_found' };
+  }
+
+  const rpcCode = String((rpcError as { code?: string }).code ?? '');
+  const rpcMsg = String(rpcError.message ?? '').toLowerCase();
+  const isMissingRpc =
+    rpcCode === 'PGRST202' ||
+    rpcCode === '42883' ||
+    rpcMsg.includes('could not find the function') ||
+    rpcMsg.includes('track_order_by_number');
+
+  if (!isMissingRpc) {
+    return {
+      status: 'error',
+      message:
+        'Unable to reach the order service right now. Please try again in a moment.',
+    };
+  }
+
+  // Fallback before the tracking RPC migration is applied (works for signed-in owners/admin
+  // and any orders table that already has an order_number column).
+  const byNumber = await supabase
+    .from('orders')
+    .select('id, order_number, customer_name, status, total, items, created_at')
+    .ilike('order_number', cleanCode)
+    .limit(1);
+
+  if (!byNumber.error) {
+    const match = (byNumber.data ?? [])[0] as
+      | Record<string, unknown>
+      | undefined;
+    return match
+      ? { status: 'found', order: mapTrackedOrderRow(match) }
+      : { status: 'not_found' };
+  }
+
+  const missingOrderNumCol =
+    extractMissingColumnFromError(byNumber.error) === 'order_number' ||
+    String((byNumber.error as { code?: string }).code ?? '') === '42703';
+
+  if (missingOrderNumCol) {
+    const fallback = await supabase
+      .from('orders')
+      .select('id, customer_name, status, total, items, created_at')
+      .order('created_at', { ascending: false })
+      .limit(200);
+
+    if (!fallback.error) {
+      const rows = (fallback.data ?? []) as Record<string, unknown>[];
+      const matched = rows.find(
+        (r) => deriveOrderCodeFromId(String(r.id ?? '')) === cleanCode
+      );
+      return matched
+        ? { status: 'found', order: mapTrackedOrderRow(matched) }
+        : { status: 'not_found' };
+    }
+
+    if (isPermissionDeniedError(fallback.error)) {
+      return {
+        status: 'error',
+        message:
+          'Unable to look up orders right now. Please sign in to check My Orders or message us on WhatsApp.',
+      };
+    }
+
+    return {
+      status: 'error',
+      message:
+        'Unable to reach the order service right now. Please try again in a moment.',
+    };
+  }
+
+  if (isPermissionDeniedError(byNumber.error)) {
+    return {
+      status: 'error',
+      message:
+        'Unable to look up orders right now. Please sign in to check My Orders or message us on WhatsApp.',
+    };
+  }
+
+  return {
+    status: 'error',
+    message:
+      'Unable to reach the order service right now. Please try again in a moment.',
+  };
 }
 
 export async function updateOrderStatusInStore(
